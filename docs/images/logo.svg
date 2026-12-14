@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="Vault Strategy logo">
+  <rect x="1.5" y="1.5" width="93" height="93" rx="24" fill="#121826" stroke="#E8ECF2" stroke-width="3"/>
+  <circle cx="48" cy="48" r="25" fill="none" stroke="#F7931A" stroke-width="7"/>
+  <path d="M48 19v11M48 66v11M19 48h11M66 48h11" stroke="#F7931A" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="48" cy="48" r="7" fill="#F7931A"/>
+</svg>
