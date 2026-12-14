@@ -1,240 +1,114 @@
-# 🚀 Vault Strategy
+# Vault Strategy
 
-## 🌟 Project Vision
+Per-user BTC vaults that adjust leverage from moving-average signals. Each user opens an isolated vault, supplies
+vBTC to a lending pool as collateral, and rebalances: when price is above its 20- and 50-day averages a rebalance
+borrows to buy more BTC, and when it is below them it sells and repays. Leverage stays between 1.0x and the tier
+maximum (1.1x, 1.3x or 1.5x).
 
-Vault Strategy transforms Bitcoin holding into an active, automated strategy. Our goal is to provide delta exposure with smoother drawdowns and automated profit-taking, while maintaining self-custody guarantees.
+> **Demo protocol.** vBTC, the lending pool (`MockAave`) and the oracle (`OracleEMA`) are test contracts, and swaps
+> are simulated. See [Before mainnet](#before-mainnet).
 
-## 🎯 The Problem We Solve
+## Repository
 
-**Bitcoin holders want better returns but face challenges:**
-
-- ❌ Manual leverage management is time-consuming and emotional
-- ❌ Centralized platforms require giving up custody
-- ❌ Wrapped BTC solutions introduce counterparty risk
-- ❌ No automated, rule-based leverage systems exist
-
-**Vault Strategy makes it simple:**
-
-- ✅ **Automated Leverage**: EMA signals (20/50/200-day) adjust leverage automatically
-- ✅ **Self-Custody**: Designed for Bitcoin trustless vaults (BitVM3)
-- ✅ **Risk Tiers**: Choose Low (1.1x), Medium (1.3x), or High (1.5x) max leverage
-- ✅ **Isolated Vaults**: Each user owns their own strategy contract
-- ✅ **Transparent Rules**: Open-source, auditable, EMA-based decisions
-
-## 🏗️ System Design
-
-```mermaid
-graph TD
-    A[👤 User] -->|Create Vault| B[🏭 StrategyFactory]
-    B --> C[🏦 LeverageStrategy Vault]
-    C --> D[💰 Deposit vBTC]
-    D --> E[🏛️ Supply to Aave]
-    E --> F[📊 Earn Yield]
-    G[📈 OracleEMA] -->|Bullish Signal| H[⚡ Auto-Rebalance]
-    G -->|Bearish Signal| H
-    H --> C
-    C --> I[💸 Withdraw Anytime]
+```
+apps/web/             Vite + React dApp (wagmi, viem, RainbowKit, Tailwind)
+packages/contracts/   Foundry contracts, tests, deploy scripts, typed ABIs (@vault-strategy/contracts)
+docs/                 Product, architecture, development and design docs, ADRs
+docker-compose.yml    Local stack: Anvil, deployer, web app, Xylem explorer
 ```
 
-### Key Components:
+## Run locally
 
-- **🏭 Factory Pattern**: Each user deploys their own isolated vault
-- **📈 EMA Oracle**: 20/50/200-day EMAs for trend detection
-- **🏛️ Aave Integration**: Supply BTC to earn yield, borrow for leverage
-- **⚡ Auto-Rebalancing**: Increases leverage on bullish signals, decreases on bearish
-- **💰 Manual Controls**: repayDebt() and withdrawFromAave() for user control
-
-## ⚡ Quick Start
-
-### 🚀 One-Command Setup
+Requirements: Node 22+, pnpm (Corepack or `npm i -g pnpm`), Docker. Foundry is needed only to run contract tests
+on the host.
 
 ```bash
-# Clone and install everything
-git clone https://github.com/yourusername/vault-strategy.git
-cd vault-strategy
-npm run install:all
+git clone --recursive <repo-url> && cd vault-strategy
+pnpm install
+pnpm local          # builds and starts the stack, then waits until it answers
 ```
 
-### 🏃‍♂️ Run the Application
+| Service | URL |
+|---|---|
+| Web app | http://localhost:3000 |
+| Explorer (Xylem) | http://localhost:3001 |
+| Anvil RPC | http://localhost:8545 (chain id 31337) |
+
+Import Anvil account #0 (`0xac0974…ff80`, a public test key) into your wallet and add the network above. The deployer
+mints it 10 vBTC; any other account can use the in-app faucet (10 vBTC per 24 hours).
+
+Move the market to try rebalances:
 
 ```bash
-# Start everything (frontend + contracts)
-npm run dev
+pnpm oracle bearish   # strong-bullish | bullish | neutral | bearish | strong-bearish
 ```
 
-**That's it! 🎉**
+`pnpm local:logs` follows the logs and `pnpm local:down` stops the stack and wipes the chain. `make up|down|logs`
+wrap the same commands.
 
-- 🌐 Frontend: http://localhost:5173
-- ⛓️ Local Blockchain: http://localhost:8545
-
-## 🛠️ For Developers
-
-<details>
-<summary>📁 Project Structure</summary>
-
-```
-vault-strategy/
-├── 📜 vault-contracts/    # Smart contracts & tests
-│   ├── contracts/         # Solidity contracts
-│   ├── scripts/           # Deployment scripts
-│   ├── test/              # 119 passing tests
-│   └── README.md
-├── 📱 frontend/           # React + TypeScript UI
-│   ├── src/               # Frontend source
-│   ├── public/            # Static assets
-│   └── README.md
-└── 📚 README.md           # This file
-```
-
-</details>
-
-<details>
-<summary>🔧 Development Commands</summary>
+### Without Docker
 
 ```bash
-# Contracts
-cd vault-contracts
-npm install
-npm run build              # Compile contracts
-npm test                   # Run 119 tests
-npm run test:integration   # Full lifecycle test
-npm run simulate           # End-to-end simulation
-
-# Frontend
-cd frontend
-npm install
-npm run dev                # Start dev server
-npm run build              # Build for production
-npm run lint               # Code quality checks
-
-# Local Development
-cd vault-contracts
-npx hardhat node           # Terminal 1: Start local blockchain
-npm run setup              # Terminal 2: Deploy contracts
-cd ../frontend
-npm run dev                # Terminal 3: Start frontend
+anvil                                         # terminal 1
+pnpm --filter @vault-strategy/contracts deploy:local
+pnpm dev                                      # web app on http://localhost:3000
 ```
 
-</details>
+## Commands
 
-<details>
-<summary>⚙️ Environment Setup</summary>
+| Command | What it does |
+|---|---|
+| `pnpm build` | Build the ABI package and the web app |
+| `pnpm test` | Forge tests and Vitest |
+| `pnpm lint` | `forge fmt --check` and ESLint |
+| `pnpm typecheck` | TypeScript across the workspace |
+| `pnpm format` | `forge fmt` |
+| `pnpm --filter @vault-strategy/contracts abi` | Rebuild contracts and regenerate `ts/abi.ts` |
 
-Create `.env` files in each directory:
+## Deploy to Sepolia
 
-**Frontend (`frontend/.env`):**
-
-```env
-VITE_CHAIN_ID=31337
-VITE_RPC_URL=http://localhost:8545
-VITE_VAULT_BTC_ADDRESS=your_deployed_vbtc_address
-VITE_STRATEGY_FACTORY_ADDRESS=your_deployed_factory_address
-VITE_ORACLE_ADDRESS=your_deployed_oracle_address
-VITE_AAVE_ADDRESS=your_deployed_aave_address
+```bash
+cd packages/contracts
+cp .env.example .env                                   # set ETHERSCAN_API_KEY, optionally SEPOLIA_RPC_URL
+cast wallet import vault-deployer --interactive        # keystore signer
+pnpm contracts:deploy sepolia --dry-run                # simulate
+pnpm contracts:deploy sepolia                          # broadcast + verify, writes deployments/11155111.json
 ```
 
-**Contracts (`vault-contracts/.env`):**
+Commit `packages/contracts/deployments/` and `ts/deployments.ts`, then build the web app with
+`VITE_CHAIN_ID=11155111`, `VITE_CHAIN_NAME`, `VITE_RPC_URL` and optionally `VITE_BLOCK_EXPLORER_URL` and
+`VITE_WALLETCONNECT_PROJECT_ID` (see `apps/web/.env.example`).
 
-```env
-# Deployment
-PRIVATE_KEY=your_deployer_private_key
-RPC_URL=https://eth-sepolia.g.alchemy.com/v2/your-api-key
+## How it works
 
-# Contract Addresses (after deployment)
-VAULT_BTC_ADDRESS=deployed_vbtc_address
-STRATEGY_FACTORY_ADDRESS=deployed_factory_address
-ORACLE_ADDRESS=deployed_oracle_address
-AAVE_ADDRESS=deployed_aave_address
-```
+| Contract | Role |
+|---|---|
+| `StrategyFactory` | Deploys one `LeverageStrategy` per call, owned by the caller; indexes vaults by owner |
+| `LeverageStrategy` | The vault: idle balance, Aave collateral, debt, BTC position, target leverage per risk tier |
+| `OracleEMA` | Owner-set price and 20/50/200-day EMAs; `getSignal()` returns -2 … 2 |
+| `MockAave` | Supply, withdraw, borrow (75% LTV), repay |
+| `VaultBTC` | 8-decimal test token with a rate-limited faucet |
 
-</details>
+More in [docs/PRODUCT.md](docs/PRODUCT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-<details>
-<summary>📊 Smart Contracts Overview</summary>
+## Before mainnet
 
-### Core Contracts
+Known gaps in the demo contracts. They are documented, not fixed, because changing them changes the protocol's
+economics:
 
-**StrategyFactory.sol**
-- Creates isolated vaults for each user
-- Tracks all deployed vaults
-- Provides vault lookup by owner
+- `VaultBTC.mint` and `burn` have no access control: anyone can mint, or burn anyone's balance.
+  `MockAave.mintStablecoin` is open too.
+- `LeverageStrategy.supplyToAave` is not owner-only, so anyone can move a vault's idle balance into Aave.
+- Swaps are simulated. BTC "bought" on a rebalance only increases `btcPosition` (no tokens arrive), and vBTC
+  "sold" by `repayDebt` stays in the vault contract without being accounted for.
+- `MockAave` health checks compare BTC units with USD debt, and `getUserAccountData` ignores price.
+- The oracle is owner-set with no staleness or deviation checks, and `rebalance()` is permissionless, so anyone
+  can rebalance on a stale price.
+- There is no pause, liquidation handling, or slippage protection.
 
-**LeverageStrategy.sol** (Per-User Vault)
-- Owner-only: deposit, withdraw, supplyToAave, repayDebt
-- Public: rebalance (automated leverage adjustment)
-- Tracks: vault balance, supplied collateral, debt, BTC position
+Replacing the mocks with real integrations (Chainlink feeds, Aave/Spark, a DEX adapter) is described in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#extending-to-real-protocols).
 
-**VaultBTC.sol**
-- ERC20 token with 8 decimal precision
-- Demo: Public mint/burn
-- Production: Replace with Bitcoin bridge token
+## Development
 
-**MockAave.sol** (Demo)
-- Simplified lending pool
-- 75% LTV, 80% liquidation threshold
-- Production: Replace with real Aave
-
-**OracleEMA.sol** (Demo)
-- Stores price + 20/50/200-day EMAs
-- Signal detection: +2 (strong bullish) to -2 (strong bearish)
-- Production: Replace with Chainlink
-
-</details>
-
-## 🏛️ Architecture
-
-### How It Works
-
-**1. Vault Creation**
-```
-User → StrategyFactory.createVault(riskTier) → New LeverageStrategy deployed
-```
-
-**2. Deposit & Supply**
-```
-User deposits vBTC → Vault balance → Supply to Aave → Earn yield
-```
-
-**3. Automated Rebalancing**
-```
-Bullish Signal: Borrow stablecoin → Buy BTC → Increase leverage
-Bearish Signal: Sell BTC → Repay debt → Decrease leverage
-```
-
-**4. Withdrawal**
-```
-Repay debt (if any) → Withdraw from Aave → Withdraw to wallet
-```
-
-### EMA Signal Detection
-
-| Signal | Condition | Leverage Action |
-|--------|-----------|-----------------|
-| 📈 Strong Bullish (+2) | Price > all EMAs | Increase aggressively |
-| 📈 Bullish (+1) | Price > EMA20 & EMA50 | Increase moderately |
-| ➡️ Neutral (0) | Mixed signals | Hold current |
-| 📉 Bearish (-1) | Price < EMA20 & EMA50 | Decrease moderately |
-| 📉 Strong Bearish (-2) | Price < all EMAs | Decrease aggressively |
-
-### Risk Tiers
-
-| Tier | Max Leverage | Step Size | Use Case |
-|------|--------------|-----------|----------|
-| 🛡️ Low | 1.1x | 0.05x | Conservative |
-| ⚖️ Medium | 1.3x | 0.1x | Balanced |
-| 🔥 High | 1.5x | 0.1x | Aggressive |
-
-
-## 🌟 What Makes This Unique
-
-1. **EMA-Based Auto-Leverage**: 20/50/200-day EMAs for trend detection
-2. **Vault Balance Separation**: Deposits distinct from active collateral
-3. **Portfolio Tracking**: Average BTC purchase price for PnL visibility
-4. **Self-Custody Forward**: Designed for trustless vaultBTC
-5. **Risk-Tiered**: 1.0–1.5x reduces liquidation risk
-6. **Isolated Vaults**: Per-user contracts for maximum control
-7. **Manual Override**: repayDebt() and withdrawFromAave() anytime
-
-## 📄 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [CLAUDE.md](CLAUDE.md).
