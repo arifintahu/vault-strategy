@@ -32,6 +32,9 @@ pnpm abi                        # forge build + regenerate ts/abi.ts (commit it)
 - Revert reasons are strings (`require(..., "ZERO")`); assert them with `vm.expectRevert(bytes("ZERO"))`.
 - All amounts and prices use 8 decimals. Leverage is in basis points: 10_000 = 1.0x.
 - After changing a contract interface run `pnpm abi`; CI fails if `ts/abi.ts` is stale.
+- Leverage increases are rate-limited: use the `_rebalance(s)` helper (warps one hour) when a test steps up more
+  than once, and refresh the oracle (`_setBullish()`) if a test runs past a day.
+- `test/audit/` holds regression tests for the security review findings (see `docs/audits/`).
 
 ### Scripts
 
@@ -42,12 +45,13 @@ pnpm abi                        # forge build + regenerate ts/abi.ts (commit it)
 | `scripts/deploy.mjs` | Wrapper used by `pnpm contracts:deploy <local\|sepolia>` (keystore signer, verification) |
 | `scripts/set-oracle.mjs` | Wrapper used by `pnpm oracle <scenario>` against the local chain |
 | `scripts/export-abi.mjs` / `export-deployments.mjs` | Regenerate `ts/abi.ts` / `ts/deployments.ts` |
+| `scripts/skip-time.mjs` (root) | `pnpm chain:skip [1h]`: advance the local Anvil clock past the 1-hour leverage cooldown |
 
 Inspect a vault from the terminal with `cast`:
 
 ```bash
 cast call <vault> "getVaultState()(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint8)" --rpc-url localhost
-cast call 0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0 "getSignal()(int8)" --rpc-url localhost
+cast call 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512 "getSignal()(int8)" --rpc-url localhost   # OracleEMA
 ```
 
 ## Web app (`apps/web`)

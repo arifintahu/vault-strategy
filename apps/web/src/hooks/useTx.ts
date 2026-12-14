@@ -26,11 +26,15 @@ export function useTx() {
 
   async function run(steps: TxStep[], successMessage: string): Promise<boolean> {
     let lastHash: Hash | undefined;
+    if (!publicClient) {
+      toast.push({ tone: 'error', message: 'No connection to the network. Check your wallet’s network and try again.' });
+      return false;
+    }
     try {
       for (const [index, step] of steps.entries()) {
         setPendingStep({ index, total: steps.length, label: step.label });
         lastHash = await writeContractAsync(step.request);
-        const receipt = await publicClient!.waitForTransactionReceipt({ hash: lastHash });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: lastHash });
         if (receipt.status !== 'success') throw new Error(`${step.label} reverted.`);
       }
       toast.push({ tone: 'success', message: successMessage, txHash: lastHash });

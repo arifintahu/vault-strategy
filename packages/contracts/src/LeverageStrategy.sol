@@ -8,23 +8,34 @@ interface IOracleEMA {
     function get() external view returns (int256 price, int256 ema20, int256 ema50, int256 ema200);
     function getSignal() external view returns (int8 signal);
     function isBullish() external view returns (bool);
+    function lastUpdate() external view returns (uint256);
 }
 
 /**
  * @title LeverageStrategy (demo)
  * @notice Per-user isolated vault with automated leverage management
  *         - User deposits stay as vault balance (idle, earning no yield)
- *         - User can supply vault balance to Aave to earn yield (moves from vaultBalance to suppliedToAave)
- *         - On bullish EMA signals: borrows stablecoin, buys BTC, increases position
- *         - On bearish signals: sells BTC, repays debt, deleverages
+ *         - The owner supplies vault balance to Aave as collateral (moves from vaultBalance to suppliedToAave)
+ *         - On bullish EMA signals: borrows stablecoin, buys BTC (simulated), increases position
+ *         - On bearish signals: sells BTC (simulated), repays debt, deleverages; at 1.0x all debt is cleared
  *         - User can only withdraw from vaultBalance (must withdraw from Aave first if needed)
  *         - Tracks average BTC purchase price for portfolio management
+ * @dev    Simulated swaps settle through MockAave's swap desk: buys spend the borrowed stablecoin, sales credit
+ *         stablecoin and burn the vBTC that was sold. Purchased BTC is tracked in `btcPosition` only.
  */
 contract LeverageStrategy {
     VaultBTC public immutable vaultBTC;
     MockAave public immutable aave;
     IOracleEMA public oracle;
     address public immutable owner;
+
+    uint256 internal constant ONE_X_BPS = 10_000;
+    /// @notice Prices older than this are rejected.
+    uint256 public constant MAX_ORACLE_AGE = 1 days;
+    /// @notice Minimum time between leverage increases.
+    uint256 public constant REBALANCE_COOLDOWN = 1 hours;
+    /// @notice A leverage increase must leave the Aave health factor at or above 1.5.
+    uint256 public constant MIN_HEALTH_FACTOR = 1.5e18;
 
     enum Risk {
         Low,
@@ -52,13 +63,18 @@ contract LeverageStrategy {
 
     Risk public risk;
 
+    /// @notice Timestamp of the last leverage increase.
+    uint256 public lastLeverageIncrease;
+
     event Deposit(address indexed owner, uint256 amount);
     event Withdraw(address indexed owner, uint256 amount);
     event SupplyToAave(uint256 amount);
+    event WithdrawFromAave(uint256 amount);
     event BorrowAndBuy(uint256 borrowAmount, uint256 btcBought, uint256 price);
     event SellAndRepay(uint256 btcSold, uint256 repayAmount, uint256 price);
     event Rebalance(uint256 oldLevBps, uint256 newLevBps, int256 price, int8 signal);
     event RiskSet(Risk newRisk);
+    event Skim(uint256 amount);
 
     modifier onlyOwner() {
         require(msg.sender == owner, "ONLY_OWNER");
@@ -77,7 +93,9 @@ contract LeverageStrategy {
         riskCfg[Risk.High] = Config({ maxBps: 15_000, stepBps: 1000 }); // up to 1.5x, 0.1x steps
     }
 
-    function setRisk(Risk r) public onlyOwner {
+    /// @notice Changes the risk tier. Delever below the new tier's cap first.
+    function setRisk(Risk r) external onlyOwner {
+        require(targetLeverageBps <= riskCfg[r].maxBps, "LEVERAGE_ABOVE_TIER");
         risk = r;
         emit RiskSet(r);
     }
@@ -87,8 +105,8 @@ contract LeverageStrategy {
      */
     function deposit(uint256 amount) external onlyOwner {
         require(amount > 0, "ZERO");
-        require(vaultBTC.transferFrom(msg.sender, address(this), amount), "XFER_FAIL");
         vaultBalance += amount;
+        require(vaultBTC.transferFrom(msg.sender, address(this), amount), "XFER_FAIL");
         emit Deposit(msg.sender, amount);
     }
 
@@ -105,88 +123,78 @@ contract LeverageStrategy {
     }
 
     /**
-     * @notice Withdraw from Aave back to vault balance
+     * @notice Withdraw from Aave back to vault balance. Only without debt.
      */
     function withdrawFromAave(uint256 amount) external onlyOwner {
         require(amount > 0, "ZERO");
         require(suppliedToAave >= amount, "INSUFFICIENT_SUPPLIED");
         require(borrowedFromAave == 0, "MUST_REPAY_DEBT_FIRST");
 
-        // Withdraw from Aave
-        aave.withdraw(amount);
-
-        // Update accounting: move from supplied back to vault balance
         suppliedToAave -= amount;
         btcPosition -= amount;
         vaultBalance += amount;
+
+        aave.withdraw(amount);
+        emit WithdrawFromAave(amount);
     }
 
     /**
-     * @notice Repay debt by selling BTC (uses vaultBalance first, then suppliedToAave if needed)
-     * @param btcAmount Amount of BTC to sell to repay debt
+     * @notice Repay debt by selling BTC (idle balance first, then collateral from Aave).
+     *         Sells at most the BTC needed to clear the debt at the oracle price; the sold vBTC is burned.
+     * @param btcAmount Most BTC the owner is willing to sell
      */
     function repayDebt(uint256 btcAmount) external onlyOwner {
         require(btcAmount > 0, "ZERO");
         require(borrowedFromAave > 0, "NO_DEBT");
+        require(vaultBalance + suppliedToAave >= btcAmount, "INSUFFICIENT_BTC");
 
-        (int256 price,,,) = oracle.get();
-        require(price > 0, "INVALID_PRICE");
+        uint256 btcPrice = _price();
+        uint256 needed = _ceilDiv(borrowedFromAave * 1e8, btcPrice);
+        uint256 sell = btcAmount < needed ? btcAmount : needed;
+        uint256 proceeds = (sell * btcPrice) / 1e8;
+        uint256 repayAmount = proceeds > borrowedFromAave ? borrowedFromAave : proceeds;
 
-        uint256 btcPrice = uint256(price);
-        uint256 totalAvailable = vaultBalance + suppliedToAave;
-        require(totalAvailable >= btcAmount, "INSUFFICIENT_BTC");
+        uint256 fromVault = sell > vaultBalance ? vaultBalance : sell;
+        uint256 fromSupplied = sell - fromVault;
 
-        // Calculate USD received from selling BTC
-        uint256 usdReceived = (btcAmount * btcPrice) / 1e8;
-
-        // Cap repayment to actual debt
-        uint256 repayAmount = usdReceived > borrowedFromAave ? borrowedFromAave : usdReceived;
-
-        // Use the requested btcAmount (user decides how much BTC to sell)
-        // Use vaultBalance first
-        uint256 fromVault = btcAmount > vaultBalance ? vaultBalance : btcAmount;
-        uint256 fromSupplied = btcAmount - fromVault;
-
-        // Deduct from vault balance
-        if (fromVault > 0) {
-            vaultBalance -= fromVault;
-            btcPosition -= fromVault;
-        }
-
-        // Simulate selling BTC for stablecoin and repay debt first
-        // In real implementation, this would involve DEX interaction
-        // For demo, we mint stablecoin to simulate the sale
-        aave.mintStablecoin(address(this), repayAmount);
-        aave.repay(repayAmount);
+        // Effects. Idle balance is not part of btcPosition; supplied collateral is.
+        vaultBalance -= fromVault;
+        suppliedToAave -= fromSupplied;
+        btcPosition -= fromSupplied;
         borrowedFromAave -= repayAmount;
 
-        // Now safe to withdraw from Aave if needed (after debt reduction)
-        if (fromSupplied > 0) {
-            require(suppliedToAave >= fromSupplied, "INSUFFICIENT_SUPPLIED");
-            aave.withdraw(fromSupplied);
-            suppliedToAave -= fromSupplied;
-            btcPosition -= fromSupplied;
-        }
+        // Interactions: settle the simulated sale, repay, then release the sold collateral and burn it.
+        aave.mintStablecoin(proceeds);
+        if (repayAmount > 0) aave.repay(repayAmount);
+        if (fromSupplied > 0) aave.withdraw(fromSupplied);
+        vaultBTC.burn(sell);
 
-        emit SellAndRepay(btcAmount, repayAmount, btcPrice);
+        emit SellAndRepay(sell, repayAmount, btcPrice);
     }
 
     /**
-     * @notice Supply vault balance to Aave to earn yield
+     * @notice Supply vault balance to Aave as collateral
      */
-    function supplyToAave(uint256 amount) public {
+    function supplyToAave(uint256 amount) external onlyOwner {
         require(amount > 0, "ZERO");
         require(vaultBalance >= amount, "INSUFFICIENT_VAULT_BALANCE");
 
-        // Approve and supply to Aave
-        vaultBTC.approve(address(aave), amount);
-        aave.supply(amount);
-
-        // Update accounting: move from vault balance to supplied
         vaultBalance -= amount;
         suppliedToAave += amount;
         btcPosition += amount;
+
+        vaultBTC.approve(address(aave), amount);
+        aave.supply(amount);
         emit SupplyToAave(amount);
+    }
+
+    /// @notice Credits vBTC sent to the vault directly (outside deposit) to the idle balance.
+    function skim() external onlyOwner {
+        uint256 held = vaultBTC.balanceOf(address(this));
+        require(held > vaultBalance, "NOTHING_TO_SKIM");
+        uint256 excess = held - vaultBalance;
+        vaultBalance += excess;
+        emit Skim(excess);
     }
 
     function _clamp(uint256 x, uint256 lo, uint256 hi) internal pure returns (uint256) {
@@ -196,88 +204,106 @@ contract LeverageStrategy {
     }
 
     /**
-     * @notice Rebalance strategy based on EMA signals
-     *         Bullish: borrow stablecoin, buy BTC, increase leverage
-     *         Bearish: sell BTC, repay debt, decrease leverage
+     * @notice Rebalance strategy based on EMA signals. Callable by anyone (keepers).
+     *         Bullish: borrow stablecoin, buy BTC, step leverage up (at most once per REBALANCE_COOLDOWN, and only
+     *         while the health factor stays above MIN_HEALTH_FACTOR).
+     *         Bearish: sell BTC, repay debt, step leverage down (no cooldown: reducing risk is never delayed).
      */
     function rebalance() external {
         require(suppliedToAave > 0, "NO_COLLATERAL");
 
-        (int256 price,,,) = oracle.get();
+        uint256 btcPrice = _price();
         int8 signal = oracle.getSignal();
         uint256 old = targetLeverageBps;
         Config memory cfg = riskCfg[risk];
 
-        // Bullish signal: increase leverage
         if (signal > 0 && targetLeverageBps < cfg.maxBps) {
-            uint256 next = old + cfg.stepBps;
-            targetLeverageBps = _clamp(next, 10_000, cfg.maxBps);
-
-            // Execute: borrow and buy BTC
-            _borrowAndBuy(uint256(price));
-        }
-        // Bearish signal: decrease leverage
-        else if (signal < 0 && targetLeverageBps > 10_000) {
-            uint256 next = old > cfg.stepBps ? old - cfg.stepBps : 10_000;
-            targetLeverageBps = _clamp(next, 10_000, cfg.maxBps);
-
-            // Execute: sell BTC and repay debt
-            _sellAndRepay(uint256(price));
+            require(block.timestamp >= lastLeverageIncrease + REBALANCE_COOLDOWN, "REBALANCE_COOLDOWN");
+            lastLeverageIncrease = block.timestamp;
+            targetLeverageBps = _clamp(old + cfg.stepBps, ONE_X_BPS, cfg.maxBps);
+            _borrowAndBuy(btcPrice);
+        } else if (signal < 0 && targetLeverageBps > ONE_X_BPS) {
+            uint256 next = old > cfg.stepBps ? old - cfg.stepBps : ONE_X_BPS;
+            targetLeverageBps = _clamp(next, ONE_X_BPS, cfg.maxBps);
+            _sellAndRepay(btcPrice);
         }
 
-        emit Rebalance(old, targetLeverageBps, price, signal);
+        emit Rebalance(old, targetLeverageBps, int256(btcPrice), signal);
     }
 
     /**
      * @notice Borrow stablecoin from Aave and simulate buying BTC
      */
     function _borrowAndBuy(uint256 btcPrice) internal {
-        // Calculate how much to borrow based on target leverage
-        uint256 targetPosition = (suppliedToAave * targetLeverageBps) / 10_000;
-
+        uint256 targetPosition = (suppliedToAave * targetLeverageBps) / ONE_X_BPS;
         if (targetPosition <= btcPosition) return;
 
         uint256 additionalBtcNeeded = targetPosition - btcPosition;
         uint256 borrowAmount = (additionalBtcNeeded * btcPrice) / 1e8;
+        if (borrowAmount == 0) return;
 
-        // Borrow from Aave
-        aave.borrow(borrowAmount, btcPrice);
-        borrowedFromAave += borrowAmount;
+        uint256 newDebt = borrowedFromAave + borrowAmount;
+        require(aave.healthFactorFor(suppliedToAave, newDebt) >= MIN_HEALTH_FACTOR, "HEALTH_FLOOR");
 
-        // Simulate buying BTC with borrowed stablecoin
+        borrowedFromAave = newDebt;
         btcPosition += additionalBtcNeeded;
         totalBtcPurchased += additionalBtcNeeded;
         totalUsdSpent += borrowAmount;
 
+        aave.borrow(borrowAmount);
+        aave.spendStablecoin(borrowAmount); // simulated buy
         emit BorrowAndBuy(borrowAmount, additionalBtcNeeded, btcPrice);
     }
 
     /**
-     * @notice Sell BTC and repay debt to Aave
+     * @notice Sell purchased BTC down to the target and repay debt. At 1.0x, also sell collateral to clear any
+     *         debt left after a price drop, so a 1.0x vault never carries debt.
      */
     function _sellAndRepay(uint256 btcPrice) internal {
-        if (borrowedFromAave == 0) return;
+        uint256 targetPosition = (suppliedToAave * targetLeverageBps) / ONE_X_BPS;
+        if (btcPosition > targetPosition) {
+            // targetPosition >= suppliedToAave, so this only sells purchased (simulated) BTC.
+            uint256 btcToSell = btcPosition - targetPosition;
+            uint256 proceeds = (btcToSell * btcPrice) / 1e8;
+            btcPosition -= btcToSell;
+            aave.mintStablecoin(proceeds); // simulated sale
+            uint256 repaid = _repayFromCredit();
+            emit SellAndRepay(btcToSell, repaid, btcPrice);
+        }
 
-        // Calculate how much BTC to sell based on target leverage
-        uint256 targetPosition = (suppliedToAave * targetLeverageBps) / 10_000;
+        if (targetLeverageBps == ONE_X_BPS && borrowedFromAave > 0) {
+            uint256 sell = _ceilDiv(borrowedFromAave * 1e8, btcPrice);
+            require(sell <= suppliedToAave, "INSOLVENT");
+            uint256 proceeds = (sell * btcPrice) / 1e8;
+            suppliedToAave -= sell;
+            btcPosition -= sell;
+            aave.mintStablecoin(proceeds); // simulated sale of collateral
+            uint256 repaid = _repayFromCredit();
+            aave.withdraw(sell);
+            vaultBTC.burn(sell);
+            emit SellAndRepay(sell, repaid, btcPrice);
+        }
+    }
 
-        if (targetPosition >= btcPosition) return;
+    /// @dev Repays as much debt as the vault's stablecoin credit covers.
+    function _repayFromCredit() internal returns (uint256 repaid) {
+        uint256 credit = aave.stablecoinBalance(address(this));
+        repaid = credit > borrowedFromAave ? borrowedFromAave : credit;
+        if (repaid == 0) return 0;
+        borrowedFromAave -= repaid;
+        aave.repay(repaid);
+    }
 
-        uint256 btcToSell = btcPosition - targetPosition;
-        uint256 usdReceived = (btcToSell * btcPrice) / 1e8;
+    /// @dev Oracle price, rejecting non-positive and stale values.
+    function _price() internal view returns (uint256) {
+        (int256 price,,,) = oracle.get();
+        require(price > 0, "INVALID_PRICE");
+        require(block.timestamp - oracle.lastUpdate() <= MAX_ORACLE_AGE, "STALE_PRICE");
+        return uint256(price);
+    }
 
-        // Cap repayment to actual debt
-        uint256 repayAmount = usdReceived > borrowedFromAave ? borrowedFromAave : usdReceived;
-        uint256 actualBtcSold = (repayAmount * 1e8) / btcPrice;
-
-        // Simulate selling BTC
-        btcPosition -= actualBtcSold;
-
-        // Repay to Aave
-        aave.repay(repayAmount);
-        borrowedFromAave -= repayAmount;
-
-        emit SellAndRepay(actualBtcSold, repayAmount, btcPrice);
+    function _ceilDiv(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a == 0 ? 0 : (a - 1) / b + 1;
     }
 
     /**

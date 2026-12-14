@@ -3,12 +3,13 @@ pragma solidity ^0.8.24;
 
 import { Script, console } from "forge-std/Script.sol";
 import { VaultBTC } from "../src/VaultBTC.sol";
-import { MockAave } from "../src/MockAave.sol";
+import { MockAave, IPriceSource } from "../src/MockAave.sol";
 import { OracleEMA } from "../src/OracleEMA.sol";
 import { IOracleEMA } from "../src/LeverageStrategy.sol";
 import { StrategyFactory } from "../src/StrategyFactory.sol";
 
-/// @notice Deploys VaultBTC → MockAave → OracleEMA → StrategyFactory and records the addresses.
+/// @notice Deploys VaultBTC → OracleEMA → MockAave → StrategyFactory, links the pool to the factory and records
+/// the addresses.
 /// Writes deployments/<chainId>.json; on the local chain (31337) also deployments/31337.env for the web app.
 ///
 ///   forge script script/Deploy.s.sol:DeployScript --rpc-url localhost --private-key <key> --broadcast
@@ -26,9 +27,10 @@ contract DeployScript is Script {
         (, address deployer,) = vm.readCallers();
 
         VaultBTC vbtc = new VaultBTC();
-        MockAave aave = new MockAave(vbtc);
         OracleEMA oracle = new OracleEMA(PRICE, EMA20, EMA50, EMA200);
+        MockAave aave = new MockAave(vbtc, IPriceSource(address(oracle)));
         StrategyFactory factory = new StrategyFactory(vbtc, aave, IOracleEMA(address(oracle)));
+        aave.setFactory(address(factory));
         vbtc.mint(deployer, DEPLOYER_MINT);
 
         vm.stopBroadcast();

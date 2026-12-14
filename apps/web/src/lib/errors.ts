@@ -16,6 +16,13 @@ const REVERT_MESSAGES: Record<string, string> = {
   BAL_LOW: 'Your wallet does not hold enough vBTC.',
   ALLOW_LOW: 'The vault is not approved to move that much vBTC. Try again to approve it.',
   INVALID_PRICE: 'The oracle has no valid price.',
+  STALE_PRICE: 'The oracle price is more than a day old. Rebalancing and repaying wait for a fresh price.',
+  REBALANCE_COOLDOWN: 'Leverage can step up once an hour. Try again after the cooldown.',
+  HEALTH_FLOOR: 'Adding leverage now would push the health factor below 1.5, so the vault holds its level.',
+  INSOLVENT: 'The vault’s collateral no longer covers its debt.',
+  LEVERAGE_ABOVE_TIER: 'Reduce leverage below the new tier’s cap before switching tiers.',
+  NOTHING_TO_SKIM: 'There are no untracked vBTC in this vault.',
+  PRICE_DEVIATION: 'The new price moves more than 20% from the last one.',
 };
 
 export function errorMessage(error: unknown): string {

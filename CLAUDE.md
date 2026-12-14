@@ -23,18 +23,20 @@ deeper docs are in [docs/](docs).
 | Contract | Role |
 |---|---|
 | `StrategyFactory.sol` | `createVault(risk)` deploys a `LeverageStrategy` owned by the caller; `getVaultsByOwner`. |
-| `LeverageStrategy.sol` | Vault accounting: `vaultBalance` (idle), `suppliedToAave`, `borrowedFromAave` (USD, 8 dp), `btcPosition`, `targetLeverageBps`. Owner-only deposit/withdraw/withdrawFromAave/repayDebt/setRisk; public `rebalance` and `supplyToAave`. |
-| `OracleEMA.sol` | Owner-set price + EMA20/50/200; `getSignal()` in [-2, 2]. |
-| `MockAave.sol` | Demo lending pool: 75% LTV, 80% liquidation threshold. |
-| `VaultBTC.sol` | 8-decimal test token, faucet 10 vBTC / 24h. |
+| `LeverageStrategy.sol` | Vault accounting: `vaultBalance` (idle), `suppliedToAave`, `borrowedFromAave` (USD, 8 dp), `btcPosition` (supplied + simulated purchases), `targetLeverageBps`. Owner-only deposit/withdraw/supplyToAave/withdrawFromAave/repayDebt/setRisk/skim; public `rebalance` (step up at most once per hour, health factor ≥ 1.5, price ≤ 1 day old). |
+| `OracleEMA.sol` | Owner-set price + EMA20/50/200; each update moves the price ≤ 20%; `getSignal()` in [-2, 2]. |
+| `MockAave.sol` | Demo lending pool: 75% LTV, 80% liquidation threshold, valued at the oracle price. Swap desk (`spendStablecoin`/`mintStablecoin`) only for factory-registered vaults. |
+| `VaultBTC.sol` | 8-decimal test token, faucet 10 vBTC / 24h. Owner-only `mint`; `burn` burns the caller's own balance. |
 
 Rules every contract change must keep:
 - Units: token amounts and prices use 8 decimals; leverage is bps (10_000 = 1.0x).
 - `targetLeverageBps` stays within [10_000, tier max]; rebalances move it one step with the signal.
 - A vault's `suppliedToAave` / `borrowedFromAave` equal `MockAave.supplied/borrowed(vault)` (fuzz-tested).
-- Collateral cannot leave Aave while the vault has debt.
-- These are demo contracts with known gaps (README "Before mainnet"). Do not change economics or access control
-  without a spec; fix them deliberately, with tests.
+- Collateral cannot leave Aave to the owner while the vault has debt (it can only be sold to repay).
+- Every vBTC a vault holds is its `vaultBalance`; BTC sold by repay or deleverage is burned, never stranded.
+- A vault at 1.0x target carries no debt. `repayDebt` never sells more than clears the debt.
+- Simulated swaps go through MockAave's swap desk; never reintroduce an open mint (see `docs/audits/`).
+- Do not change economics or access control without a spec; fix deliberately, with a regression test in `test/audit/`.
 
 ### Web (`apps/web/src`)
 

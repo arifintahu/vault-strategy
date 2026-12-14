@@ -5,7 +5,9 @@ pragma solidity ^0.8.24;
  * @title OracleEMA (demo)
  * @notice Oracle that stores BTC price and multiple EMAs (20-day, 50-day, 200-day)
  *         Provides bullish/bearish signals based on price vs EMAs
- *         In production, replace with Chainlink or robust TWAP/EMA oracle
+ *         In production, replace with Chainlink or robust TWAP/EMA oracle.
+ *         Each update may move the price at most MAX_DEVIATION_BPS from the previous one, so a compromised or
+ *         mistaken owner key cannot jump the price in one step. Consumers must also check `lastUpdate`.
  */
 contract OracleEMA {
     address public owner;
@@ -17,6 +19,9 @@ contract OracleEMA {
     int256 public ema200; // 200-day EMA (long-term)
 
     uint256 public lastUpdate;
+
+    /// @notice Largest price move allowed per update: 20%.
+    uint256 public constant MAX_DEVIATION_BPS = 2000;
 
     event Update(int256 price, int256 ema20, int256 ema50, int256 ema200, uint256 timestamp);
 
@@ -31,6 +36,12 @@ contract OracleEMA {
     function setEMAs(int256 _price, int256 _ema20, int256 _ema50, int256 _ema200) public {
         require(msg.sender == owner, "ONLY_OWNER");
         require(_price > 0 && _ema20 > 0 && _ema50 > 0 && _ema200 > 0, "INVALID_PRICE");
+        if (price > 0) {
+            uint256 prev = uint256(price);
+            uint256 next = uint256(_price);
+            uint256 diff = next > prev ? next - prev : prev - next;
+            require(diff * 10_000 <= prev * MAX_DEVIATION_BPS, "PRICE_DEVIATION");
+        }
 
         price = _price;
         ema20 = _ema20;

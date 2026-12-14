@@ -1,13 +1,15 @@
 import { RefreshCw } from 'lucide-react';
+import { useChainTime } from '@/hooks/useChainTime';
 import { useOracle } from '@/hooks/useOracle';
 import { formatUsd } from '@/lib/format';
-import { describeSignal } from '@/lib/strategy';
+import { describeSignal, isPriceStale } from '@/lib/strategy';
 import { errorMessage } from '@/lib/errors';
 import { SignalBadge } from './SignalBadge';
 import { TrendLadder } from './TrendLadder';
 
 export function MarketPanel() {
   const { data, isLoading, error, refetch } = useOracle();
+  const now = useChainTime();
 
   if (isLoading) {
     return (
@@ -55,6 +57,11 @@ export function MarketPanel() {
       <p className="mt-1 text-xs text-steel">
         Updated <time dateTime={updated.toISOString()}>{updated.toLocaleString()}</time>
       </p>
+      {now !== undefined && isPriceStale(data.lastUpdate, now) && (
+        <p className="mt-3 rounded-lg bg-btc-soft p-3 text-sm" role="note">
+          This price is more than a day old. Vaults won’t rebalance or repay until the oracle is updated.
+        </p>
+      )}
     </section>
   );
 }

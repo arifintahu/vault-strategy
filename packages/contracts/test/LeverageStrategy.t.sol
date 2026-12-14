@@ -154,7 +154,8 @@ contract LeverageStrategyTest is BaseTest {
             vbtc.mint(user3, 5 * ONE);
             LeverageStrategy s = _fundedVault(user3, tiers[i], 5 * ONE);
             for (uint256 j; j < 10; ++j) {
-                s.rebalance();
+                _setBullish(); // keep the price fresh across the hourly steps
+                _rebalance(s);
             }
             assertEq(_state(s).targetBps, maxBps[i]);
         }
@@ -175,14 +176,18 @@ contract LeverageStrategyTest is BaseTest {
         LeverageStrategy s = _fundedVault(user1, risk, 5 * ONE);
         (uint16 maxBps,) = s.riskCfg(risk);
         for (uint256 i; i < bullish.length; ++i) {
-            if (bullish[i]) oracle.setEMAs(_usd(60_000), _usd(59_000), _usd(58_000), _usd(55_000));
+            if (bullish[i]) _setBullish();
             else _setBearish();
-            s.rebalance();
+            _rebalance(s);
             State memory st = _state(s);
             assertGe(st.targetBps, 10_000);
             assertLe(st.targetBps, maxBps);
             assertEq(st.borrowed, aave.borrowed(address(s)));
             assertEq(st.supplied, aave.supplied(address(s)));
+            // Audit M-2: a vault at 1.0x carries no debt.
+            if (st.targetBps == 10_000) assertEq(st.borrowed, 0);
+            // Audit H-1: every vBTC the vault holds is accounted as idle balance.
+            assertEq(vbtc.balanceOf(address(s)), st.vaultBalance);
         }
     }
 
@@ -196,12 +201,12 @@ contract LeverageStrategyTest is BaseTest {
     function test_RepayDebt_FromVaultBalance() public {
         LeverageStrategy s = _leveragedVault();
         _deposit(s, user1, 2 * ONE);
-        uint256 debtBefore = _state(s).borrowed;
         vm.prank(user1);
-        s.repayDebt(ONE);
+        s.repayDebt(ONE); // $30k debt needs only 0.5 BTC at $60k
         State memory st = _state(s);
-        assertLt(st.borrowed, debtBefore);
-        assertEq(st.vaultBalance, ONE);
+        assertEq(st.borrowed, 0);
+        assertEq(st.vaultBalance, 3 * ONE / 2);
+        assertEq(vbtc.balanceOf(address(s)), 3 * ONE / 2); // the 0.5 sold was burned
     }
 
     function test_RepayDebt_FromSuppliedWhenVaultEmpty() public {
@@ -245,30 +250,27 @@ contract LeverageStrategyTest is BaseTest {
 
     function test_Lifecycle_DepositLeverageDeleverageExit() public {
         LeverageStrategy s = _fundedVault(user1, LeverageStrategy.Risk.High, 5 * ONE);
-        s.rebalance();
-        s.rebalance();
+        _rebalance(s);
+        _rebalance(s);
         assertEq(_state(s).targetBps, 12_000);
 
-        _setBearish();
+        _setBearish(); // 60k -> 50k
         s.rebalance();
         s.rebalance();
-        assertEq(_state(s).targetBps, 10_000);
+        State memory st = _state(s);
+        assertEq(st.targetBps, 10_000);
+        assertEq(st.borrowed, 0); // residual debt cleared by selling collateral at 1.0x
 
-        // Clear any residual debt, then exit completely.
-        uint256 debt = _state(s).borrowed;
-        uint256 sold = debt > 0 ? debt * ONE / (50_000 * ONE) + 1 : 0;
         vm.startPrank(user1);
-        if (sold > 0) s.repayDebt(sold);
-        uint256 supplied = _state(s).supplied;
-        s.withdrawFromAave(supplied);
+        s.withdrawFromAave(st.supplied);
         s.withdraw(_state(s).vaultBalance);
         vm.stopPrank();
 
-        State memory st = _state(s);
+        st = _state(s);
         assertEq(st.vaultBalance, 0);
         assertEq(st.supplied, 0);
-        assertEq(st.borrowed, 0);
-        // The demo sale is simulated: BTC "sold" by repayDebt leaves the accounting but its tokens stay in the vault.
-        assertEq(vbtc.balanceOf(address(s)), sold);
+        assertEq(vbtc.balanceOf(address(s)), 0);
+        // Bought 1 BTC at $60k with debt, sold at $50k: the $10k loss came out of the 5 BTC collateral.
+        assertEq(vbtc.balanceOf(user1), 5 * ONE + 4.8e8);
     }
 }

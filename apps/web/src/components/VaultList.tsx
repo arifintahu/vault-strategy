@@ -1,5 +1,6 @@
 import type { Vault } from '@/hooks/useVaults';
 import { errorMessage } from '@/lib/errors';
+import { useOracle } from '@/hooks/useOracle';
 import { VaultCard } from './VaultCard';
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function VaultList({ vaults, isLoading, error, onManage }: Props) {
+  const { data: market } = useOracle();
   if (isLoading) {
     return (
       <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading vaults">
@@ -34,7 +36,7 @@ export function VaultList({ vaults, isLoading, error, onManage }: Props) {
   return (
     <div className="grid gap-4 md:grid-cols-2">
       {vaults.map((vault) => (
-        <VaultCard key={vault.address} vault={vault} onManage={() => onManage(vault)} />
+        <VaultCard key={vault.address} vault={vault} price={market?.price} onManage={() => onManage(vault)} />
       ))}
     </div>
   );

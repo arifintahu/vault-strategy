@@ -35,6 +35,8 @@ contract StrategyFactory {
         LeverageStrategy strategy = new LeverageStrategy(vaultBTC, aave, oracle, msg.sender, risk);
 
         vault = address(strategy);
+        // Lets the vault use MockAave's simulated swap desk. Requires aave.setFactory(this) at deploy time.
+        aave.registerStrategy(vault);
         allVaults.push(vault);
         vaultsByOwner[msg.sender].push(vault);
 

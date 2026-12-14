@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { describeSignal, ladder, leverageProgress, nextTargetBps, repayEstimate, tierInfo } from '../strategy';
+import {
+  btcToClearDebt,
+  cooldownRemaining,
+  describeSignal,
+  formatHealth,
+  isPriceStale,
+  ladder,
+  leverageProgress,
+  netValueBtc,
+  nextTargetBps,
+  repayEstimate,
+  tierInfo,
+} from '../strategy';
 
 describe('nextTargetBps (mirrors LeverageStrategy.rebalance)', () => {
   it('steps up on an uptrend and clamps at the tier max', () => {
@@ -62,5 +74,42 @@ describe('ladder', () => {
 
   it('centres everything when all values are equal', () => {
     expect(ladder({ price: 1n, ema20: 1n, ema50: 1n, ema200: 1n }).every((p) => p.position === 0.5)).toBe(true);
+  });
+});
+
+const BTC = 10n ** 8n;
+const usd = (n: number) => BigInt(n) * BTC;
+
+describe('btcToClearDebt (audit H-1: repay Max is capped at this)', () => {
+  it('rounds up so the debt is fully cleared', () => {
+    expect(btcToClearDebt(usd(30_000), usd(60_000))).toBe(BTC / 2n);
+    expect(btcToClearDebt(1n, usd(60_000))).toBe(1n);
+    expect(btcToClearDebt(0n, usd(60_000))).toBe(0n);
+  });
+});
+
+describe('netValueBtc (audit M-3)', () => {
+  it('subtracts debt at the current price', () => {
+    // 5 supplied + 0.5 bought, $30k debt at $50k = 0.6 BTC
+    expect(netValueBtc(0n, 55n * BTC / 10n, usd(30_000), usd(50_000))).toBe(49n * BTC / 10n);
+  });
+  it('never goes negative', () => {
+    expect(netValueBtc(0n, BTC, usd(100_000), usd(50_000))).toBe(0n);
+  });
+});
+
+describe('timing helpers', () => {
+  it('reports the leverage cooldown', () => {
+    expect(cooldownRemaining(0, 1_000)).toBe(0);
+    expect(cooldownRemaining(1_000, 1_600)).toBe(3_000);
+    expect(cooldownRemaining(1_000, 4_600)).toBe(0);
+  });
+  it('flags prices older than a day', () => {
+    expect(isPriceStale(0, 86_400)).toBe(false);
+    expect(isPriceStale(0, 86_401)).toBe(true);
+  });
+  it('formats health factors', () => {
+    expect(formatHealth(16n * 10n ** 17n)).toBe('1.60');
+    expect(formatHealth(2n ** 256n - 1n)).toBe('No debt');
   });
 });
