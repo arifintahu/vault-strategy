@@ -1,4 +1,9 @@
-import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError } from 'viem';
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  UserRejectedRequestError,
+  WaitForTransactionReceiptTimeoutError,
+} from 'viem';
 
 /** Contract revert reasons → what the person can do about them. */
 const REVERT_MESSAGES: Record<string, string> = {
@@ -28,6 +33,9 @@ const REVERT_MESSAGES: Record<string, string> = {
 export function errorMessage(error: unknown): string {
   if (error instanceof BaseError) {
     if (error.walk((e) => e instanceof UserRejectedRequestError)) return 'You rejected the request in your wallet.';
+    if (error instanceof WaitForTransactionReceiptTimeoutError) {
+      return 'The transaction was sent but not mined after 2 minutes. Check it in your wallet or the explorer before retrying.';
+    }
     const revert = error.walk((e) => e instanceof ContractFunctionRevertedError);
     if (revert instanceof ContractFunctionRevertedError) {
       const reason = revert.reason ?? revert.data?.errorName;

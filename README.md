@@ -101,6 +101,13 @@ Prices older than 24 hours are rejected, so run `pnpm oracle <scenario>` again a
 `pnpm local:logs` follows the logs and `pnpm local:down` stops the stack and wipes the chain. `make up`,
 `make down` and `make logs` wrap the same commands.
 
+> [!TIP]
+> `pnpm local:down` wipes the chain, but your wallet remembers the nonces it used. On a fresh chain its next
+> transaction can't be mined, and the app says so. Clear the account's activity in your wallet (MetaMask:
+> Settings → Advanced → Clear activity tab data) after each restart. Some wallets (OKX among them) also refuse to
+> sign for Anvil's public test accounts; use an account of your own and give it local ETH with
+> `cast rpc anvil_setBalance <address> 0x56BC75E2D63100000 --rpc-url http://localhost:8545`.
+
 <details>
 <summary>Without Docker</summary>
 
