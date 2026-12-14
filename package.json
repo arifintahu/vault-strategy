@@ -1,52 +1,26 @@
 {
-  "name": "vault-strategy-monorepo",
-  "version": "0.1.0",
+  "name": "vault-strategy",
   "private": true,
-  "description": "Vault Strategy - Automated EMA-based leverage management for Bitcoin",
-  "workspaces": [
-    "vault-contracts",
-    "frontend"
-  ],
+  "description": "Vault Strategy: per-user BTC vaults with EMA-signal leverage management (contracts + web app)",
+  "license": "MIT",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "contracts:install": "npm install --workspace=vault-contracts",
-    "contracts:build": "npm run build --workspace=vault-contracts",
-    "contracts:test": "npm test --workspace=vault-contracts",
-    "contracts:deploy": "npm run deploy:local --workspace=vault-contracts",
-    "contracts:simulate": "npm run simulate --workspace=vault-contracts",
-    "contracts:query": "npm run query --workspace=vault-contracts",
-    "frontend:install": "npm install --workspace=frontend",
-    "frontend:dev": "npm run dev --workspace=frontend",
-    "frontend:build": "npm run build --workspace=frontend",
-    "frontend:preview": "npm run preview --workspace=frontend",
-    "install:all": "npm run contracts:install && npm run frontend:install",
-    "build:all": "npm run contracts:build && npm run frontend:build",
-    "test:all": "npm run contracts:test",
-    "dev": "concurrently \"npm run contracts:deploy\" \"npm run frontend:dev\"",
-    "clean": "npm run clean --workspaces --if-present"
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "format": "turbo run format",
+    "local": "git submodule update --init --recursive && docker compose up -d --build && node scripts/wait-for-stack.mjs",
+    "local:logs": "docker compose logs -f",
+    "local:down": "docker compose down -v",
+    "contracts:deploy": "pnpm --filter @vault-strategy/contracts deploy:testnet",
+    "oracle": "pnpm --filter @vault-strategy/contracts oracle"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2"
-  },
-  "engines": {
-    "node": ">=18.0.0",
-    "npm": ">=9.0.0"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/yourusername/vault-strategy"
-  },
-  "keywords": [
-    "defi",
-    "bitcoin",
-    "leverage",
-    "ema",
-    "aave",
-    "ethereum",
-    "solidity",
-    "hardhat",
-    "react",
-    "typescript"
-  ],
-  "author": "Your Name",
-  "license": "MIT"
+    "turbo": "^2.11.14"
+  }
 }

@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Archivo", ui-sans-serif, system-ui, sans-serif;
+
+  /* Vault steel palette. Orange is a fill behind ink text, never text on light surfaces. */
+  --color-paper: #E8ECF2;
+  --color-surface: #FFFFFF;
+  --color-sunken: #F2F4F8;
+  --color-line: #D3D9E3;
+  --color-line-strong: #A9B2C3;
+  --color-ink: #121826;
+  --color-steel: #4E586C;
+  --color-btc: #F7931A;
+  --color-btc-soft: #FDEBD3;
+  --color-bull: #0B6B53;
+  --color-bull-soft: #DDF3EB;
+  --color-bear: #B4372E;
+  --color-bear-soft: #F9E1DE;
+
+  --radius-panel: 18px;
+  --radius-control: 10px;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    @apply min-h-dvh bg-paper font-sans text-ink antialiased;
+    font-variant-numeric: tabular-nums;
+    touch-action: manipulation;
+  }
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-ink;
+  }
+  ::selection {
+    @apply bg-btc-soft;
+  }
+}
+
+@layer components {
+  /* Expanded width for figures that should read like stamped metal. */
+  .display {
+    font-stretch: 118%;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .panel {
+    @apply rounded-(--radius-panel) border border-line bg-surface;
+  }
+  .btn {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-(--radius-control) border border-line-strong bg-surface px-4 text-sm font-semibold text-ink transition-colors duration-150 hover:border-ink disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-line-strong;
+  }
+  .btn-primary {
+    @apply border-ink bg-ink text-white hover:bg-[#232C40];
+  }
+  .btn-btc {
+    @apply border-ink bg-btc text-ink hover:bg-[#F9A43F];
+  }
+  .field {
+    @apply min-h-12 w-full rounded-(--radius-control) border border-line-strong bg-surface px-3 text-base text-ink placeholder:text-steel/70 focus-visible:border-ink;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Native dialog: bottom sheet on phones, right-hand drawer from lg up. */
+dialog.sheet {
+  margin: auto auto 0;
+  width: 100%;
+  max-width: 100%;
+  /* auto would stretch to max-height, because a modal dialog is positioned with inset: 0 */
+  height: fit-content;
+  max-height: 92dvh;
+  border-radius: 20px 20px 0 0;
+  padding: 0;
+  border: 0;
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+dialog.sheet::backdrop {
+  background: rgb(18 24 38 / 0.5);
+}
+dialog.sheet[open] {
+  animation: sheet-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (min-width: 1024px) {
+  dialog.sheet {
+    margin: 0 0 0 auto;
+    height: 100dvh;
+    max-height: 100dvh;
+    width: 460px;
+    border-radius: 20px 0 0 20px;
+  }
+  dialog.sheet[open] {
+    animation-name: sheet-left;
+  }
+}
+dialog.sheet.centered {
+  margin: auto;
+  max-width: min(420px, calc(100% - 2rem));
+  height: fit-content;
+  max-height: 90dvh;
+  border-radius: 20px;
+}
+dialog.sheet.centered[open] {
+  animation-name: sheet-fade;
+}
+/* Toast stack is a manual popover so it renders in the top layer, above open dialogs. */
+.toast-layer {
+  inset: auto 0 0 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(24px); opacity: 0; }
+}
+@keyframes sheet-left {
+  from { transform: translateX(24px); opacity: 0; }
+}
+@keyframes sheet-fade {
+  from { transform: scale(0.97); opacity: 0; }
+}
