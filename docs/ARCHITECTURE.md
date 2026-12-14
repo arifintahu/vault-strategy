@@ -56,7 +56,9 @@ Users create isolated vaults via `StrategyFactory.createVault(riskTier)`:
 - `supplyToAave()` - Supply vault balance to Aave as collateral
 
 ### Public/System Functions
-- `rebalance()` - Adjust leverage based on EMA signals (callable by keepers/bots)
+- `rebalance()` - Adjust leverage based on EMA signals (callable by keepers/bots). Leverage increases are limited to
+  one per hour and must keep the Aave health factor at or above 1.5; decreases are never delayed. Prices older than
+  one day are rejected.
 
 This separation allows:
 - Users maintain full control over their funds
@@ -378,13 +380,15 @@ docker-compose.yml           Anvil, deployer, web app, Xylem explorer
 ### Key Patterns
 
 - **Factory pattern**: users create vaults via the factory; each vault is owned by its creator.
-- **Access control**: deposits, withdrawals and repayments are owner-only; `rebalance()` is public.
+- **Access control**: deposits, supply, withdrawals, repayments, `setRisk` and `skim` are owner-only; `rebalance()` is
+  public but rate-limited on the way up.
 - **Immutability**: core addresses are set in constructors.
 - **Single ABI source**: the web app imports ABIs and deployment records from `@vault-strategy/contracts`.
 
 ### Deployment
 
-- Order: VaultBTC → MockAave → OracleEMA → StrategyFactory (`script/Deploy.s.sol`).
-- The factory constructor takes the vBTC, MockAave and oracle addresses.
+- Order: VaultBTC → OracleEMA → MockAave → StrategyFactory, then `MockAave.setFactory(factory)` (`script/Deploy.s.sol`).
+- MockAave values collateral at the oracle price; the factory registers each vault with MockAave so it can use the
+  simulated swap desk (`spendStablecoin` / `mintStablecoin`).
 - Users call `factory.createVault(risk)` (0 = Low, 1 = Medium, 2 = High), deposit vBTC, then call
   `supplyToAave()` before the first rebalance.

@@ -4,7 +4,19 @@ import clsx from 'clsx';
 import { useAccount } from 'wagmi';
 import { strategyAt, vaultBtc } from '@/lib/contracts';
 import { formatBtc, formatLeverage, formatUsd, parseAmount, shortAddress, toInput } from '@/lib/format';
-import { describeSignal, nextTargetBps, repayEstimate, tierInfo } from '@/lib/strategy';
+import {
+  btcToClearDebt,
+  cooldownRemaining,
+  describeSignal,
+  formatHealth,
+  isPriceStale,
+  nextTargetBps,
+  repayEstimate,
+  tierInfo,
+} from '@/lib/strategy';
+import { formatDuration } from '@/lib/format';
+import type { OracleData } from '@/hooks/useOracle';
+import { useChainTime } from '@/hooks/useChainTime';
 import type { Vault } from '@/hooks/useVaults';
 import { useOracle } from '@/hooks/useOracle';
 import { useTx, type TxStep } from '@/hooks/useTx';
@@ -48,11 +60,12 @@ function ManageBody({ vault }: { vault: Vault }) {
   const { address: account } = useAccount();
   const wallet = useWalletVbtc(account, vault.address);
   const { data: market } = useOracle();
+  const now = useChainTime();
   const { run, isPending, pendingStep } = useTx();
   const { state } = vault;
   const strategy = strategyAt(vault.address);
 
-  const spec = actionSpec(action, vault, wallet.balance ?? 0n);
+  const spec = actionSpec(action, vault, wallet.balance ?? 0n, market, now);
   const amount = parseAmount(input);
   const amountError =
     input === ''
@@ -98,10 +111,11 @@ function ManageBody({ vault }: { vault: Vault }) {
 
   return (
     <div className="pb-2">
-      <dl className="grid grid-cols-3 gap-2 rounded-xl bg-sunken p-3 text-sm">
+      <dl className="grid grid-cols-2 gap-2 rounded-xl bg-sunken p-3 text-sm sm:grid-cols-4">
         <Stat term="Idle" value={formatBtc(state.vaultBalance)} unit="vBTC" />
         <Stat term="In Aave" value={formatBtc(state.suppliedToAave)} unit="vBTC" />
         <Stat term="Debt" value={formatUsd(state.borrowedFromAave)} />
+        <Stat term="Health" value={formatHealth(state.healthFactor)} />
       </dl>
 
       <div role="radiogroup" aria-label="Action" className="mt-4 grid grid-cols-3 gap-2">
@@ -179,7 +193,11 @@ function ManageBody({ vault }: { vault: Vault }) {
             {action === 'repay' && market && amount !== null && amount > 0n && !amountError && (
               <p className="mt-2 text-sm">
                 Sells {formatBtc(amount, 8)} vBTC at {formatUsd(market.price)} and repays about{' '}
-                <strong>{formatUsd(repayEstimate(amount, market.price, state.borrowedFromAave))}</strong>.
+                <strong>{formatUsd(repayEstimate(amount, market.price, state.borrowedFromAave))}</strong>
+                {amount === spec.available && amount === btcToClearDebt(state.borrowedFromAave, market.price)
+                  ? ', clearing the debt.'
+                  : '.'}{' '}
+                Sold vBTC leaves the vault.
               </p>
             )}
           </div>
@@ -244,8 +262,15 @@ interface ActionSpec {
   blocked?: string;
 }
 
-function actionSpec(action: Action, vault: Vault, walletBalance: bigint): ActionSpec {
+function actionSpec(
+  action: Action,
+  vault: Vault,
+  walletBalance: bigint,
+  market: OracleData | undefined,
+  now: number | undefined,
+): ActionSpec {
   const s = vault.state;
+  const stale = market !== undefined && now !== undefined && isPriceStale(market.lastUpdate, now);
   switch (action) {
     case 'deposit':
       return {
@@ -292,25 +317,47 @@ function actionSpec(action: Action, vault: Vault, walletBalance: bigint): Action
         done: 'Withdrawn to your wallet.',
         blocked: s.vaultBalance === 0n ? 'There is no idle balance to withdraw.' : undefined,
       };
-    case 'repay':
+    case 'repay': {
+      // Never offer more than clears the debt: the contract would sell only that much anyway.
+      const sellable = s.vaultBalance + s.suppliedToAave;
+      const needed = market ? btcToClearDebt(s.borrowedFromAave, market.price) : 0n;
       return {
         title: 'Repay debt by selling vBTC',
-        explain: 'Sells vBTC at the oracle price, idle balance first, then collateral from Aave.',
-        availableLabel: 'Sellable',
-        available: s.vaultBalance + s.suppliedToAave,
+        explain: 'Sells vBTC at the oracle price, idle balance first, then collateral from Aave. The sold vBTC leaves the vault.',
+        availableLabel: 'Needed to clear debt',
+        available: needed < sellable ? needed : sellable,
         cta: 'Repay debt',
         done: 'Debt repaid.',
-        blocked: s.borrowedFromAave === 0n ? 'This vault has no debt.' : undefined,
+        blocked:
+          s.borrowedFromAave === 0n
+            ? 'This vault has no debt.'
+            : stale
+              ? 'The oracle price is more than a day old. Repaying waits for a fresh price.'
+              : !market
+                ? 'Loading the oracle price…'
+                : undefined,
       };
-    case 'rebalance':
+    }
+    case 'rebalance': {
+      const goingUp = market !== undefined && market.signal > 0 && s.targetLeverageBps < tierInfo(s.risk).maxBps;
+      const wait = now === undefined ? 0 : cooldownRemaining(s.lastLeverageIncrease, now);
       return {
         title: 'Rebalance on the current signal',
-        explain: 'Anyone can trigger this. It moves target leverage one step with the trend and borrows or repays to match.',
+        explain:
+          'Anyone can trigger this. It moves target leverage one step with the trend. Steps up are limited to one per hour; steps down are never delayed.',
         availableLabel: '',
         available: 0n,
         cta: 'Rebalance now',
         done: 'Vault rebalanced.',
-        blocked: s.suppliedToAave === 0n ? 'Supply vBTC to Aave first: rebalancing borrows against that collateral.' : undefined,
+        blocked:
+          s.suppliedToAave === 0n
+            ? 'Supply vBTC to Aave first: rebalancing borrows against that collateral.'
+            : stale
+              ? 'The oracle price is more than a day old. Rebalancing waits for a fresh price.'
+              : goingUp && wait > 0
+                ? `Leverage stepped up recently. The next step up is allowed in ${formatDuration(wait)}.`
+                : undefined,
       };
+    }
   }
 }

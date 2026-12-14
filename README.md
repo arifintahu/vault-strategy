@@ -37,10 +37,12 @@ pnpm local          # builds and starts the stack, then waits until it answers
 Import Anvil account #0 (`0xac0974…ff80`, a public test key) into your wallet and add the network above. The deployer
 mints it 10 vBTC; any other account can use the in-app faucet (10 vBTC per 24 hours).
 
-Move the market to try rebalances:
+Move the market to try rebalances. Leverage steps up at most once an hour, so advance the local clock between
+steps:
 
 ```bash
 pnpm oracle bearish   # strong-bullish | bullish | neutral | bearish | strong-bearish
+pnpm chain:skip       # +1 hour on the local chain (prices older than 24h are rejected: re-run pnpm oracle)
 ```
 
 `pnpm local:logs` follows the logs and `pnpm local:down` stops the stack and wipes the chain. `make up|down|logs`
@@ -91,22 +93,24 @@ Commit `packages/contracts/deployments/` and `ts/deployments.ts`, then build the
 
 More in [docs/PRODUCT.md](docs/PRODUCT.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Before mainnet
+## Security
 
-Known gaps in the demo contracts. They are documented, not fixed, because changing them changes the protocol's
-economics:
+A security review on 2026-12-14 found 2 critical, 4 high and 4 medium issues. All are fixed, with regression tests
+in `packages/contracts/test/audit/`. Details: [docs/audits/2026-12-14-security-review.md](docs/audits/2026-12-14-security-review.md).
 
-- `VaultBTC.mint` and `burn` have no access control: anyone can mint, or burn anyone's balance.
-  `MockAave.mintStablecoin` is open too.
-- `LeverageStrategy.supplyToAave` is not owner-only, so anyone can move a vault's idle balance into Aave.
-- Swaps are simulated. BTC "bought" on a rebalance only increases `btcPosition` (no tokens arrive), and vBTC
-  "sold" by `repayDebt` stays in the vault contract without being accounted for.
-- `MockAave` health checks compare BTC units with USD debt, and `getUserAccountData` ignores price.
-- The oracle is owner-set with no staleness or deviation checks, and `rebalance()` is permissionless, so anyone
-  can rebalance on a stale price.
-- There is no pause, liquidation handling, or slippage protection.
+### Before mainnet
 
-Replacing the mocks with real integrations (Chainlink feeds, Aave/Spark, a DEX adapter) is described in
+These remain by design in the demo and must be replaced before real value is involved:
+
+- **Mocks.** vBTC, the lending pool and the stablecoin are test contracts. Purchases are simulated: bought BTC is
+  tracked in `btcPosition` but no tokens arrive, so the app shows net value as a valuation, not a balance.
+- **Oracle trust.** One owner key sets prices. Updates move at most 20% and vaults reject prices older than a day,
+  but a compromised key can still walk the price over several updates. Use Chainlink (or similar) feeds.
+- **No liquidations or pause.** The 1.5 health-factor floor limits lever-up, but nothing closes a position that
+  falls below the liquidation threshold, and there is no emergency pause.
+- **Keepers.** `rebalance()` is public. A keeper network (or an owner-set keeper) is needed for timely deleveraging.
+
+Integrating real protocols (Chainlink, Aave/Spark, a DEX adapter with slippage bounds) is described in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#extending-to-real-protocols).
 
 ## Development

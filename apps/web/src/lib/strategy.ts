@@ -1,6 +1,10 @@
 import { RiskTier } from '@vault-strategy/contracts';
 
 export const ONE_X_BPS = 10_000n;
+/** Mirrors LeverageStrategy constants. */
+export const REBALANCE_COOLDOWN = 3_600;
+export const MAX_ORACLE_AGE = 86_400;
+const ONE_BTC = 10n ** 8n;
 
 export interface TierInfo {
   tier: RiskTier;
@@ -68,6 +72,37 @@ export function leverageProgress(bps: bigint, maxBps: bigint): number {
   if (bps <= ONE_X_BPS) return 0;
   if (bps >= maxBps) return 1;
   return Number(bps - ONE_X_BPS) / Number(maxBps - ONE_X_BPS);
+}
+
+/** BTC that must be sold at `price` to clear `debt` (rounded up, as LeverageStrategy.repayDebt does). */
+export function btcToClearDebt(debt: bigint, price: bigint): bigint {
+  if (debt === 0n || price <= 0n) return 0n;
+  return (debt * ONE_BTC + price - 1n) / price;
+}
+
+/**
+ * What the owner's BTC is worth after paying the debt: idle + position − debt at `price`, floored at zero.
+ * The purchased part of `btcPosition` is simulated, so this is a valuation, not a withdrawable amount.
+ */
+export function netValueBtc(idle: bigint, position: bigint, debt: bigint, price: bigint): bigint {
+  const net = idle + position - btcToClearDebt(debt, price);
+  return net > 0n ? net : 0n;
+}
+
+/** Seconds until the next leverage increase is allowed (0 when allowed now). */
+export function cooldownRemaining(lastIncrease: number, now: number): number {
+  if (lastIncrease === 0) return 0;
+  return Math.max(0, lastIncrease + REBALANCE_COOLDOWN - now);
+}
+
+export function isPriceStale(lastUpdate: number, now: number): boolean {
+  return now - lastUpdate > MAX_ORACLE_AGE;
+}
+
+/** 1e18-scaled health factor as text; "No debt" for the max value. */
+export function formatHealth(hf: bigint): string {
+  if (hf >= 2n ** 255n) return 'No debt';
+  return (Number(hf / 10n ** 14n) / 10_000).toFixed(2);
 }
 
 /** USD debt that selling `btcAmount` repays at `price`, capped at the debt (LeverageStrategy.repayDebt). */

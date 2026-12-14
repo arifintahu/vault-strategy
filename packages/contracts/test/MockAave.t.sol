@@ -100,9 +100,9 @@ contract MockAaveTest is BaseTest {
     function test_RevertWhen_WithdrawMakesUnhealthy() public {
         _supply(user1, 5 * ONE);
         vm.startPrank(user1);
-        aave.borrow(30_000 * ONE, PRICE);
+        aave.borrow(200_000 * ONE); // $300k collateral
         vm.expectRevert(bytes("UNHEALTHY"));
-        aave.withdraw(4 * ONE);
+        aave.withdraw(ONE); // $240k * 80% = $192k < $200k
         vm.stopPrank();
     }
 
@@ -118,7 +118,7 @@ contract MockAaveTest is BaseTest {
     function test_Borrow() public {
         _supply(user1, 5 * ONE);
         vm.prank(user1);
-        aave.borrow(20_000 * ONE, PRICE);
+        aave.borrow(20_000 * ONE);
         assertEq(aave.borrowed(user1), 20_000 * ONE);
         assertEq(aave.stablecoinBalance(user1), 20_000 * ONE);
     }
@@ -128,41 +128,41 @@ contract MockAaveTest is BaseTest {
         vm.expectEmit(address(aave));
         emit Borrow(user1, 10_000 * ONE);
         vm.prank(user1);
-        aave.borrow(10_000 * ONE, PRICE);
+        aave.borrow(10_000 * ONE);
     }
 
     function test_RevertWhen_BorrowZero() public {
         _supply(user1, 5 * ONE);
         vm.prank(user1);
         vm.expectRevert(bytes("ZERO"));
-        aave.borrow(0, PRICE);
+        aave.borrow(0);
     }
 
     function test_RevertWhen_BorrowWithoutCollateral() public {
         vm.prank(user2);
         vm.expectRevert(bytes("NO_COLLATERAL"));
-        aave.borrow(1000 * ONE, PRICE);
+        aave.borrow(1000 * ONE);
     }
 
     function test_RevertWhen_BorrowAboveLtv() public {
         _supply(user1, 5 * ONE); // $300k collateral, 75% LTV = $225k
         vm.prank(user1);
         vm.expectRevert(bytes("BORROW_LIMIT"));
-        aave.borrow(225_000 * ONE + 1, PRICE);
+        aave.borrow(225_000 * ONE + 1);
     }
 
     function test_Borrow_UpToLtv() public {
         _supply(user1, 5 * ONE);
         vm.prank(user1);
-        aave.borrow(225_000 * ONE, PRICE);
+        aave.borrow(225_000 * ONE);
         assertEq(aave.borrowed(user1), 225_000 * ONE);
     }
 
     function test_Borrow_MultipleWithinLimit() public {
         _supply(user1, 5 * ONE);
         vm.startPrank(user1);
-        aave.borrow(50_000 * ONE, PRICE);
-        aave.borrow(50_000 * ONE, PRICE);
+        aave.borrow(50_000 * ONE);
+        aave.borrow(50_000 * ONE);
         vm.stopPrank();
         assertEq(aave.borrowed(user1), 100_000 * ONE);
     }
@@ -175,7 +175,7 @@ contract MockAaveTest is BaseTest {
         uint256 maxBorrow = (collateral * PRICE / 1e8) * 7500 / 10_000;
         vm.prank(user1);
         if (amount > maxBorrow) vm.expectRevert(bytes("BORROW_LIMIT"));
-        aave.borrow(amount, PRICE);
+        aave.borrow(amount);
     }
 
     // --- Repay ---
@@ -183,7 +183,7 @@ contract MockAaveTest is BaseTest {
     function _supplyAndBorrow() internal {
         _supply(user1, 5 * ONE);
         vm.prank(user1);
-        aave.borrow(50_000 * ONE, PRICE);
+        aave.borrow(50_000 * ONE);
     }
 
     function test_Repay() public {
@@ -257,16 +257,53 @@ contract MockAaveTest is BaseTest {
         (uint256 supplied, uint256 borrowed,, uint256 hf) = aave.getUserAccountData(user1);
         assertEq(supplied, 5 * ONE);
         assertEq(borrowed, 50_000 * ONE);
-        // Demo health factor ignores price (collateral valued 1:1); it is only checked to be non-zero.
-        assertGt(hf, 0);
+        assertEq(hf, 4.8e18); // $300k * 80% / $50k
     }
 
     // --- Demo stablecoin mint ---
 
-    function test_MintStablecoin_AnyoneCanMint() public {
+    function test_RevertWhen_NonStrategyMintsOrSpendsStablecoin() public {
+        vm.startPrank(user2);
+        vm.expectRevert(bytes("ONLY_STRATEGY"));
+        aave.mintStablecoin(5000 * ONE);
+        vm.expectRevert(bytes("ONLY_STRATEGY"));
+        aave.spendStablecoin(1);
+        vm.stopPrank();
+    }
+
+    function test_RevertWhen_NonFactoryRegistersStrategy() public {
         vm.prank(user2);
-        aave.mintStablecoin(user1, 5000 * ONE);
-        assertEq(aave.stablecoinBalance(user1), 5000 * ONE);
+        vm.expectRevert(bytes("ONLY_FACTORY"));
+        aave.registerStrategy(user2);
+    }
+
+    function test_RevertWhen_FactorySetTwiceOrByStranger() public {
+        vm.prank(user2);
+        vm.expectRevert(bytes("ONLY_OWNER"));
+        aave.setFactory(user2);
+        vm.expectRevert(bytes("FACTORY_SET"));
+        aave.setFactory(user2);
+    }
+
+    /// Regression (audit N-1): the borrow limit uses the oracle price, so a caller cannot inflate it.
+    function test_BorrowLimitUsesOraclePrice() public {
+        _supply(user1, ONE); // $60k collateral, $45k limit
+        vm.startPrank(user1);
+        vm.expectRevert(bytes("BORROW_LIMIT"));
+        aave.borrow(45_000 * ONE + 1);
+        aave.borrow(45_000 * ONE);
+        vm.stopPrank();
+    }
+
+    /// Regression (audit M-1): health is valued at the oracle price, so withdrawals that stay healthy succeed.
+    function test_WithdrawWithDebt_HealthAtOraclePrice() public {
+        _supply(user1, 5 * ONE);
+        vm.startPrank(user1);
+        aave.borrow(30_000 * ONE); // needs 0.625 BTC at 80% of $60k
+        aave.withdraw(4 * ONE); // 1 BTC left: HF = 48k / 30k = 1.6
+        vm.expectRevert(bytes("UNHEALTHY"));
+        aave.withdraw(ONE / 2); // 0.5 BTC: HF = 24k / 30k = 0.8
+        vm.stopPrank();
     }
 
     // --- Isolation ---
@@ -275,7 +312,7 @@ contract MockAaveTest is BaseTest {
         _supplyAndBorrow();
         _supply(user2, 3 * ONE);
         vm.prank(user2);
-        aave.borrow(30_000 * ONE, PRICE);
+        aave.borrow(30_000 * ONE);
         assertEq(aave.supplied(user1), 5 * ONE);
         assertEq(aave.borrowed(user1), 50_000 * ONE);
         assertEq(aave.supplied(user2), 3 * ONE);

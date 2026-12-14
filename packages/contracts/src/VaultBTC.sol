@@ -6,6 +6,8 @@ contract VaultBTC {
     string public symbol = "vBTC";
     uint8 public decimals = 8; // mimic BTC precision-ish (demo)
     uint256 public totalSupply;
+    /// @notice Deployer; the only account that can mint outside the rate-limited faucet.
+    address public immutable owner;
 
     mapping(address => uint256) public balanceOf;
     mapping(address => mapping(address => uint256)) public allowance;
@@ -18,6 +20,10 @@ contract VaultBTC {
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event FaucetRequested(address indexed user, uint256 amount);
+
+    constructor() {
+        owner = msg.sender;
+    }
 
     function _transfer(address from, address to, uint256 value) internal {
         require(balanceOf[from] >= value, "BAL_LOW");
@@ -49,19 +55,22 @@ contract VaultBTC {
         return true;
     }
 
+    /// @notice Owner-only mint (demo funding). Users get vBTC from the faucet.
     function mint(address to, uint256 value) external {
+        require(msg.sender == owner, "ONLY_OWNER");
         totalSupply += value;
         balanceOf[to] += value;
         emit Transfer(address(0), to, value);
     }
 
-    function burn(address from, uint256 value) external {
-        require(balanceOf[from] >= value, "BAL_LOW");
+    /// @notice Burns the caller's own tokens. Vaults use it to settle simulated BTC sales.
+    function burn(uint256 value) external {
+        require(balanceOf[msg.sender] >= value, "BAL_LOW");
         unchecked {
-            balanceOf[from] -= value;
+            balanceOf[msg.sender] -= value;
             totalSupply -= value;
         }
-        emit Transfer(from, address(0), value);
+        emit Transfer(msg.sender, address(0), value);
     }
 
     /**

@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import { BaseTest } from "./Base.t.sol";
+import { OracleEMA } from "../src/OracleEMA.sol";
 
 contract OracleEMATest is BaseTest {
     event Update(int256 price, int256 ema20, int256 ema50, int256 ema200, uint256 timestamp);
@@ -94,10 +95,28 @@ contract OracleEMATest is BaseTest {
     }
 
     function test_Signal_LargePrice() public {
-        oracle.setEMAs(_usd(1_000_000), _usd(900_000), _usd(800_000), _usd(700_000));
-        (int256 price,,,) = oracle.get();
+        OracleEMA big = new OracleEMA(_usd(1_000_000), _usd(900_000), _usd(800_000), _usd(700_000));
+        (int256 price,,,) = big.get();
         assertEq(price, _usd(1_000_000));
-        assertEq(oracle.getSignal(), 2);
+        assertEq(big.getSignal(), 2);
+    }
+
+    /// Regression (audit H-3): one update can move the price at most 20%.
+    function test_PriceDeviationBound() public {
+        oracle.setEMAs(_usd(72_000), _usd(59_000), _usd(58_000), _usd(55_000)); // +20% allowed
+        vm.expectRevert(bytes("PRICE_DEVIATION"));
+        oracle.setEMAs(_usd(86_401), _usd(59_000), _usd(58_000), _usd(55_000)); // > +20%
+        oracle.setEMAs(_usd(57_600), _usd(59_000), _usd(58_000), _usd(55_000)); // -20% allowed
+        vm.expectRevert(bytes("PRICE_DEVIATION"));
+        oracle.setEMAs(_usd(1000), _usd(2000), _usd(3000), _usd(4000)); // the PoC's $1k post
+    }
+
+    function testFuzz_PriceDeviationBound(uint256 next) public {
+        next = bound(next, 1, 200_000 * ONE);
+        uint256 prev = 60_000 * ONE;
+        uint256 diff = next > prev ? next - prev : prev - next;
+        if (diff * 10_000 > prev * 2000) vm.expectRevert(bytes("PRICE_DEVIATION"));
+        oracle.setEMAs(int256(next), _usd(59_000), _usd(58_000), _usd(55_000));
     }
 
     function test_Signal_SmallDifferences() public {
@@ -109,11 +128,12 @@ contract OracleEMATest is BaseTest {
     /// Signal is always within [-2, 2] and agrees with the isBullish/isBearish helpers.
     function testFuzz_SignalConsistent(uint64 p, uint64 e20, uint64 e50, uint64 e200) public {
         vm.assume(p > 0 && e20 > 0 && e50 > 0 && e200 > 0);
-        oracle.setEMAs(int256(uint256(p)), int256(uint256(e20)), int256(uint256(e50)), int256(uint256(e200)));
-        int8 signal = oracle.getSignal();
+        OracleEMA o =
+            new OracleEMA(int256(uint256(p)), int256(uint256(e20)), int256(uint256(e50)), int256(uint256(e200)));
+        int8 signal = o.getSignal();
         assertGe(signal, -2);
         assertLe(signal, 2);
-        assertEq(signal > 0, oracle.isBullish());
-        assertEq(signal < 0, oracle.isBearish());
+        assertEq(signal > 0, o.isBullish());
+        assertEq(signal < 0, o.isBearish());
     }
 }

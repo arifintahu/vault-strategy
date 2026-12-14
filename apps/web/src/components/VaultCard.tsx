@@ -2,14 +2,14 @@ import { ExternalLink } from 'lucide-react';
 import type { Vault } from '@/hooks/useVaults';
 import { explorerAddressUrl } from '@/lib/chain';
 import { formatBtc, formatUsd, shortAddress } from '@/lib/format';
-import { tierInfo } from '@/lib/strategy';
+import { formatHealth, netValueBtc, tierInfo } from '@/lib/strategy';
 import { LeverageMeter } from './LeverageMeter';
 
-export function VaultCard({ vault, onManage }: { vault: Vault; onManage: () => void }) {
+export function VaultCard({ vault, price, onManage }: { vault: Vault; price: bigint | undefined; onManage: () => void }) {
   const { state } = vault;
   const tier = tierInfo(state.risk);
   const url = explorerAddressUrl(vault.address);
-  const total = state.vaultBalance + state.btcPosition;
+  const net = price ? netValueBtc(state.vaultBalance, state.btcPosition, state.borrowedFromAave, price) : undefined;
 
   return (
     <article className="panel flex flex-col p-5" aria-label={`Vault ${shortAddress(vault.address)}`}>
@@ -28,9 +28,10 @@ export function VaultCard({ vault, onManage }: { vault: Vault; onManage: () => v
       </header>
 
       <p className="mt-3">
-        <span className="display text-3xl">{formatBtc(total)}</span> <span className="font-semibold text-steel">vBTC</span>
+        <span className="display text-3xl">{net === undefined ? '…' : formatBtc(net)}</span>{' '}
+        <span className="font-semibold text-steel">vBTC</span>
       </p>
-      <p className="text-sm text-steel">Idle plus position</p>
+      <p className="text-sm text-steel">Net value after debt, at the oracle price</p>
 
       <div className="mt-4">
         <LeverageMeter current={state.currentLeverageBps} target={state.targetLeverageBps} max={tier.maxBps} />
@@ -40,6 +41,8 @@ export function VaultCard({ vault, onManage }: { vault: Vault; onManage: () => v
         <Figure term="Idle in vault" value={`${formatBtc(state.vaultBalance)} vBTC`} />
         <Figure term="Supplied to Aave" value={`${formatBtc(state.suppliedToAave)} vBTC`} />
         <Figure term="Debt" value={formatUsd(state.borrowedFromAave)} />
+        <Figure term="Health factor" value={formatHealth(state.healthFactor)} />
+        <Figure term="Position" value={`${formatBtc(state.btcPosition)} vBTC`} />
         <Figure term="Avg. buy price" value={state.avgBtcPrice > 0n ? formatUsd(state.avgBtcPrice) : 'No buys yet'} />
       </dl>
 
