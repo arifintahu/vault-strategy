@@ -63,10 +63,10 @@ contract SecurityFixesTest is BaseTest {
         s.rebalance(); // debt $30k
         _deposit(s, user1, 5 * ONE);
         vm.prank(user1);
-        s.repayDebt(5 * ONE); // only 0.5 BTC needed
+        s.repayDebt(5 * ONE); // only 0.5 BTC needed, and the purchased 0.5 covers it
         (uint256 idle, uint256 supplied, uint256 debt,,) = _state(s);
         assertEq(debt, 0);
-        assertEq(idle, 45e7);
+        assertEq(idle, 5 * ONE);
         assertEq(supplied, 5 * ONE);
         assertEq(vbtc.balanceOf(address(s)), idle);
         vm.prank(user1);
@@ -90,6 +90,12 @@ contract SecurityFixesTest is BaseTest {
         assertEq(vbtc.balanceOf(address(s)), idle);
         assertEq(aave.supplied(address(s)), supplied);
         assertEq(aave.borrowed(address(s)), debt);
+        // Audit M-5: once the debt is clear, no purchased position remains.
+        if (debt == 0) {
+            (,,, uint256 position, uint256 target) = _state(s);
+            assertEq(position, supplied);
+            assertEq(target, 10_000);
+        }
         // BTC sold never exceeds what the debt needed (+1 for rounding up).
         uint256 sold = (idle0 + supplied0) - (idle + supplied);
         assertLe(sold, debt0 * ONE / (60_000 * ONE) + 1);
@@ -155,12 +161,13 @@ contract SecurityFixesTest is BaseTest {
 
     function test_M1_PartialRepayFromSupplied() public {
         LeverageStrategy s = _fundedVault(user1, LeverageStrategy.Risk.Medium, 5 * ONE);
-        s.rebalance(); // debt $30k
+        s.rebalance(); // debt $30k, 0.5 BTC bought at $60k
+        oracle.setEMAs(_usd(50_000), _usd(49_000), _usd(48_000), _usd(45_000)); // purchased BTC now covers $25k
         vm.prank(user1);
-        s.repayDebt(ONE / 10); // $6k from supplied
+        s.repayDebt(55e6); // 0.5 purchased ($25k) + 0.05 collateral ($2.5k), debt stays open
         (, uint256 supplied, uint256 debt,,) = _state(s);
-        assertEq(debt, 24_000 * ONE);
-        assertEq(supplied, 49e7);
+        assertEq(debt, 2500 * ONE);
+        assertEq(supplied, 495e6);
         assertEq(vbtc.balanceOf(address(s)), 0); // sold BTC burned, nothing stranded
     }
 
@@ -194,6 +201,58 @@ contract SecurityFixesTest is BaseTest {
         // Next step to 1.5x at $48k: debt $120k + $24k = $144k, HF = 0.8 * $240k / $144k = 1.33 < 1.5
         vm.expectRevert(bytes("HEALTH_FLOOR"));
         s.rebalance();
+    }
+
+    // --- M-5: repay used real collateral while the purchased (simulated) BTC stayed on the books ---
+
+    /// Found by the UI run on 2026-12-14: step up, repay with Max, unsupply, withdraw left a 0.768 BTC position and
+    /// a 1.10x target in an empty vault, because repay sold real collateral instead of the BTC the debt bought.
+    function test_M5_RepayThenFullExitLeavesNothingBehind() public {
+        LeverageStrategy s = _fundedVault(user1, LeverageStrategy.Risk.High, 5 * ONE);
+        s.rebalance(); // 1.1x: 0.5 BTC bought, $30k debt
+        (,, uint256 debt,,) = _state(s);
+        vm.startPrank(user1);
+        s.repayDebt(debt * ONE / (60_000 * ONE)); // exactly what clears the debt
+        (uint256 idle, uint256 supplied, uint256 owed, uint256 position, uint256 target) = _state(s);
+        assertEq(owed, 0);
+        assertEq(supplied, 5 * ONE); // collateral untouched
+        assertEq(position, supplied);
+        assertEq(target, 10_000);
+
+        s.withdrawFromAave(supplied);
+        s.withdraw(idle + supplied);
+        vm.stopPrank();
+
+        (idle, supplied, owed, position, target) = _state(s);
+        assertEq(idle + supplied + owed + position, 0);
+        assertEq(target, 10_000);
+        assertEq(vbtc.balanceOf(user1), 10 * ONE); // everything deposited came back
+    }
+
+    /// When the price rose, the purchased BTC is worth more than the debt: the surplus becomes stablecoin credit
+    /// instead of a phantom position, and that credit pays future debt first.
+    function test_M5_ProfitBecomesCreditAndRepaysFirst() public {
+        LeverageStrategy s = _fundedVault(user1, LeverageStrategy.Risk.High, 5 * ONE);
+        s.rebalance(); // 0.5 BTC bought at $60k for $30k
+        oracle.setEMAs(_usd(72_000), _usd(70_000), _usd(65_000), _usd(60_000)); // +20%
+
+        vm.prank(user1);
+        s.repayDebt(ONE);
+        (, uint256 supplied, uint256 debt, uint256 position, uint256 target) = _state(s);
+        assertEq(debt, 0);
+        assertEq(position, supplied);
+        assertEq(target, 10_000);
+        uint256 credit = aave.stablecoinBalance(address(s));
+        assertApproxEqAbs(credit, 6000 * ONE, ONE); // 0.5 BTC at $72k = $36k, minus $30k debt
+
+        vm.warp(block.timestamp + 1 hours);
+        oracle.setEMAs(_usd(72_000), _usd(70_000), _usd(65_000), _usd(60_000));
+        s.rebalance(); // borrows again: 0.5 BTC at $72k = $36k
+        vm.prank(user1);
+        s.repayDebt(1); // sells 1 sat, but the $6k credit is applied first
+        (,, debt,,) = _state(s);
+        assertApproxEqAbs(debt, 30_000 * ONE, 2 * ONE);
+        assertEq(aave.stablecoinBalance(address(s)), 0);
     }
 
     // --- Low: risk tier guard, skim ---

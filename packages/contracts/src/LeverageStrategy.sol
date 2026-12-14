@@ -139,37 +139,44 @@ contract LeverageStrategy {
     }
 
     /**
-     * @notice Repay debt by selling BTC (idle balance first, then collateral from Aave).
-     *         Sells at most the BTC needed to clear the debt at the oracle price; the sold vBTC is burned.
+     * @notice Repay debt. Uses, in order: stablecoin credit, the BTC the debt bought (simulated), idle vBTC, and
+     *         only then collateral from Aave. Sells at most what clears the debt at the oracle price; sold vBTC is
+     *         burned. Once the debt is clear the vault is unlevered: target 1.0x, no purchased position left.
      * @param btcAmount Most BTC the owner is willing to sell
      */
     function repayDebt(uint256 btcAmount) external onlyOwner {
         require(btcAmount > 0, "ZERO");
         require(borrowedFromAave > 0, "NO_DEBT");
-        require(vaultBalance + suppliedToAave >= btcAmount, "INSUFFICIENT_BTC");
+        require(vaultBalance + btcPosition >= btcAmount, "INSUFFICIENT_BTC");
 
         uint256 btcPrice = _price();
-        uint256 needed = _ceilDiv(borrowedFromAave * 1e8, btcPrice);
-        uint256 sell = btcAmount < needed ? btcAmount : needed;
-        uint256 proceeds = (sell * btcPrice) / 1e8;
-        uint256 repayAmount = proceeds > borrowedFromAave ? borrowedFromAave : proceeds;
+        uint256 repaid = _repayFromCredit();
+        uint256 sell;
 
-        uint256 fromVault = sell > vaultBalance ? vaultBalance : sell;
-        uint256 fromSupplied = sell - fromVault;
+        if (borrowedFromAave > 0) {
+            uint256 needed = _ceilDiv(borrowedFromAave * 1e8, btcPrice);
+            sell = btcAmount < needed ? btcAmount : needed;
 
-        // Effects. Idle balance is not part of btcPosition; supplied collateral is.
-        vaultBalance -= fromVault;
-        suppliedToAave -= fromSupplied;
-        btcPosition -= fromSupplied;
-        borrowedFromAave -= repayAmount;
+            uint256 purchased = btcPosition - suppliedToAave;
+            uint256 fromPurchased = sell < purchased ? sell : purchased;
+            uint256 rest = sell - fromPurchased;
+            uint256 fromVault = rest < vaultBalance ? rest : vaultBalance;
+            uint256 fromSupplied = rest - fromVault;
 
-        // Interactions: settle the simulated sale, repay, then release the sold collateral and burn it.
-        aave.mintStablecoin(proceeds);
-        if (repayAmount > 0) aave.repay(repayAmount);
-        if (fromSupplied > 0) aave.withdraw(fromSupplied);
-        vaultBTC.burn(sell);
+            // Effects. Purchased BTC and supplied collateral are part of btcPosition; idle balance is not.
+            btcPosition -= fromPurchased + fromSupplied;
+            vaultBalance -= fromVault;
+            suppliedToAave -= fromSupplied;
 
-        emit SellAndRepay(sell, repayAmount, btcPrice);
+            // Interactions: settle the simulated sale, repay, then release sold collateral and burn real vBTC.
+            aave.mintStablecoin((sell * btcPrice) / 1e8);
+            repaid += _repayFromCredit();
+            if (fromSupplied > 0) aave.withdraw(fromSupplied);
+            if (fromVault + fromSupplied > 0) vaultBTC.burn(fromVault + fromSupplied);
+        }
+
+        _settleIfDebtFree(btcPrice);
+        emit SellAndRepay(sell, repaid, btcPrice);
     }
 
     /**
@@ -283,6 +290,24 @@ contract LeverageStrategy {
             vaultBTC.burn(sell);
             emit SellAndRepay(sell, repaid, btcPrice);
         }
+
+        _settleIfDebtFree(btcPrice);
+    }
+
+    /**
+     * @dev Once a vault owes nothing it is unlevered: purchased (simulated) BTC left over, which is profit when the
+     *      price rose, is sold into stablecoin credit that offsets future debt, and the target returns to 1.0x.
+     *      Keeps the invariant: no debt => btcPosition == suppliedToAave and targetLeverageBps == 1.0x.
+     */
+    function _settleIfDebtFree(uint256 btcPrice) internal {
+        if (borrowedFromAave > 0) return;
+        if (btcPosition > suppliedToAave) {
+            uint256 leftover = btcPosition - suppliedToAave;
+            btcPosition = suppliedToAave;
+            aave.mintStablecoin((leftover * btcPrice) / 1e8);
+            emit SellAndRepay(leftover, 0, btcPrice);
+        }
+        targetLeverageBps = ONE_X_BPS;
     }
 
     /// @dev Repays as much debt as the vault's stablecoin credit covers.
