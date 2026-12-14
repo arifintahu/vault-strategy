@@ -87,8 +87,14 @@ pnpm local          # builds and starts the stack, then waits until it answers
 | Explorer (Xylem) | http://localhost:3001 |
 | Anvil RPC | http://localhost:8545 (chain id 31337) |
 
-Import Anvil account #0 (`0xac0974…ff80`, a public test key) into your wallet and add the network above. The
-deployer mints it 10 vBTC; any other account can use the in-app faucet.
+Add the network above to your wallet, then give one of your own accounts gas and test vBTC:
+
+```bash
+pnpm chain:fund 0xYourAddress   # 100 ETH + 10 vBTC; --eth / --vbtc to change the amounts
+```
+
+The in-app faucet gives any funded account another 10 vBTC a day. Prefer your own account to Anvil's public test
+keys: some wallets (OKX among them) refuse to sign for those addresses.
 
 Move the market and the clock to watch rebalances:
 
@@ -104,9 +110,8 @@ Prices older than 24 hours are rejected, so run `pnpm oracle <scenario>` again a
 > [!TIP]
 > `pnpm local:down` wipes the chain, but your wallet remembers the nonces it used. On a fresh chain its next
 > transaction can't be mined, and the app says so. Clear the account's activity in your wallet (MetaMask:
-> Settings → Advanced → Clear activity tab data) after each restart. Some wallets (OKX among them) also refuse to
-> sign for Anvil's public test accounts; use an account of your own and give it local ETH with
-> `cast rpc anvil_setBalance <address> 0x56BC75E2D63100000 --rpc-url http://localhost:8545`.
+> Settings → Advanced → Clear activity tab data) after each restart, then run `pnpm chain:fund <address>` again:
+> the new chain starts with empty balances.
 
 <details>
 <summary>Without Docker</summary>

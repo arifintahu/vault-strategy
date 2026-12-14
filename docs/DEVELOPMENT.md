@@ -46,6 +46,7 @@ pnpm abi                        # forge build + regenerate ts/abi.ts (commit it)
 | `scripts/set-oracle.mjs` | Wrapper used by `pnpm oracle <scenario>` against the local chain |
 | `scripts/export-abi.mjs` / `export-deployments.mjs` | Regenerate `ts/abi.ts` / `ts/deployments.ts` |
 | `scripts/skip-time.mjs` (root) | `pnpm chain:skip [1h]`: advance the local Anvil clock past the 1-hour leverage cooldown |
+| `scripts/fund.mjs` (root) | `pnpm chain:fund <address> [--eth 100] [--vbtc 10]`: give a local account gas and vBTC (impersonates the token owner) |
 
 Inspect a vault from the terminal with `cast`:
 
