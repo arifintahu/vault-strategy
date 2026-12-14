@@ -165,6 +165,10 @@ Set in `apps/web/.env.local` (see `apps/web/.env.example`).
 - **Oracle:** an owner-set price with 20/50/200-day averages. Signal: price above all three is a strong uptrend,
   above the 20- and 50-day an uptrend, below them a downtrend.
 
+<div align="center">
+  <img src="docs/images/manage-vault.png" alt="Manage vault drawer for a high-risk vault: idle 0.00, 6.00 vBTC in Aave, $72,000 debt and health factor 4.00; buttons to deposit, supply, rebalance, repay debt, unsupply and withdraw; and a rebalance preview for a strong uptrend that moves target leverage from 1.20x to 1.30x" width="860" />
+</div>
+
 | Contract | Role |
 |---|---|
 | `StrategyFactory` | Deploys vaults and registers them with the lending pool |
