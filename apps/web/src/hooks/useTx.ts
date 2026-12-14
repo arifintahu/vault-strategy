@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Hash } from 'viem';
 import { usePublicClient, useWriteContract } from 'wagmi';
 import { errorMessage } from '@/lib/errors';
+import { waitForReceipt } from '@/lib/txWatch';
 import { useToast } from '@/components/ui/Toast';
 
 type WriteArgs = Parameters<ReturnType<typeof useWriteContract>['writeContractAsync']>[0];
@@ -34,7 +35,7 @@ export function useTx() {
       for (const [index, step] of steps.entries()) {
         setPendingStep({ index, total: steps.length, label: step.label });
         lastHash = await writeContractAsync(step.request);
-        const receipt = await publicClient.waitForTransactionReceipt({ hash: lastHash });
+        const receipt = await waitForReceipt(publicClient, lastHash);
         if (receipt.status !== 'success') throw new Error(`${step.label} reverted.`);
       }
       toast.push({ tone: 'success', message: successMessage, txHash: lastHash });
