@@ -15,6 +15,8 @@ export interface VaultState {
   lastLeverageIncrease: number;
   /** Aave health factor, 1e18-scaled; max uint without debt. */
   healthFactor: bigint;
+  /** Stablecoin credit from profitable sales (8 decimals); repays future debt first. */
+  credit: bigint;
 }
 
 export interface Vault {
@@ -31,12 +33,13 @@ export function useVaults(owner: Address | undefined) {
   });
   const addresses = list.data ?? [];
 
-  // Three reads per vault: state, last leverage increase, Aave account data.
+  // Four reads per vault: state, last leverage increase, Aave account data, stablecoin credit.
   const states = useReadContracts({
     contracts: addresses.flatMap((address) => [
       { ...strategyAt(address), functionName: 'getVaultState' as const },
       { ...strategyAt(address), functionName: 'lastLeverageIncrease' as const },
       { ...aave, functionName: 'getUserAccountData' as const, args: [address] as const },
+      { ...aave, functionName: 'stablecoinBalance' as const, args: [address] as const },
     ]),
     allowFailure: false,
     query: { enabled: addresses.length > 0 },
@@ -45,9 +48,10 @@ export function useVaults(owner: Address | undefined) {
   const vaults: Vault[] = [];
   if (states.data) {
     for (let i = 0; i < addresses.length; i++) {
-      const s = states.data[i * 3] as readonly [bigint, bigint, bigint, bigint, bigint, bigint, bigint, number];
-      const last = states.data[i * 3 + 1] as bigint;
-      const account = states.data[i * 3 + 2] as readonly [bigint, bigint, bigint, bigint];
+      const s = states.data[i * 4] as readonly [bigint, bigint, bigint, bigint, bigint, bigint, bigint, number];
+      const last = states.data[i * 4 + 1] as bigint;
+      const account = states.data[i * 4 + 2] as readonly [bigint, bigint, bigint, bigint];
+      const credit = states.data[i * 4 + 3] as bigint;
       vaults.push({
         address: addresses[i],
         state: {
@@ -61,6 +65,7 @@ export function useVaults(owner: Address | undefined) {
           risk: Number(s[7]),
           lastLeverageIncrease: Number(last),
           healthFactor: account[3],
+          credit,
         },
       });
     }

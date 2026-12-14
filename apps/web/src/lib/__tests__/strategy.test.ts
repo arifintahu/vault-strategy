@@ -86,12 +86,19 @@ describe('btcToClearDebt (audit H-1: repay Max is capped at this)', () => {
     expect(btcToClearDebt(1n, usd(60_000))).toBe(1n);
     expect(btcToClearDebt(0n, usd(60_000))).toBe(0n);
   });
+  it('applies stablecoin credit first (audit M-5)', () => {
+    expect(btcToClearDebt(usd(36_000), usd(72_000), usd(6_000))).toBe(BTC * 30_000n / 72_000n + 1n);
+    expect(btcToClearDebt(usd(5_000), usd(60_000), usd(6_000))).toBe(0n);
+  });
 });
 
 describe('netValueBtc (audit M-3)', () => {
   it('subtracts debt at the current price', () => {
     // 5 supplied + 0.5 bought, $30k debt at $50k = 0.6 BTC
     expect(netValueBtc(0n, 55n * BTC / 10n, usd(30_000), usd(50_000))).toBe(49n * BTC / 10n);
+  });
+  it('counts stablecoin credit at the current price', () => {
+    expect(netValueBtc(0n, 5n * BTC, 0n, usd(60_000), usd(6_000))).toBe(5n * BTC + BTC / 10n);
   });
   it('never goes negative', () => {
     expect(netValueBtc(0n, BTC, usd(100_000), usd(50_000))).toBe(0n);

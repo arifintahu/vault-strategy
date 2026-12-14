@@ -74,18 +74,23 @@ export function leverageProgress(bps: bigint, maxBps: bigint): number {
   return Number(bps - ONE_X_BPS) / Number(maxBps - ONE_X_BPS);
 }
 
-/** BTC that must be sold at `price` to clear `debt` (rounded up, as LeverageStrategy.repayDebt does). */
-export function btcToClearDebt(debt: bigint, price: bigint): bigint {
-  if (debt === 0n || price <= 0n) return 0n;
-  return (debt * ONE_BTC + price - 1n) / price;
+/**
+ * BTC that must be sold at `price` to clear `debt`, after the vault's stablecoin `credit` is applied
+ * (rounded up, as LeverageStrategy.repayDebt does).
+ */
+export function btcToClearDebt(debt: bigint, price: bigint, credit = 0n): bigint {
+  const owed = debt > credit ? debt - credit : 0n;
+  if (owed === 0n || price <= 0n) return 0n;
+  return (owed * ONE_BTC + price - 1n) / price;
 }
 
 /**
- * What the owner's BTC is worth after paying the debt: idle + position − debt at `price`, floored at zero.
+ * What the owner's BTC is worth after paying the debt: idle + position + credit − debt at `price`, floored at zero.
  * The purchased part of `btcPosition` is simulated, so this is a valuation, not a withdrawable amount.
  */
-export function netValueBtc(idle: bigint, position: bigint, debt: bigint, price: bigint): bigint {
-  const net = idle + position - btcToClearDebt(debt, price);
+export function netValueBtc(idle: bigint, position: bigint, debt: bigint, price: bigint, credit = 0n): bigint {
+  const creditBtc = price > 0n ? (credit * ONE_BTC) / price : 0n;
+  const net = idle + position + creditBtc - btcToClearDebt(debt, price);
   return net > 0n ? net : 0n;
 }
 

@@ -194,7 +194,7 @@ function ManageBody({ vault }: { vault: Vault }) {
               <p className="mt-2 text-sm">
                 Sells {formatBtc(amount, 8)} vBTC at {formatUsd(market.price)} and repays about{' '}
                 <strong>{formatUsd(repayEstimate(amount, market.price, state.borrowedFromAave))}</strong>
-                {amount === spec.available && amount === btcToClearDebt(state.borrowedFromAave, market.price)
+                {amount === spec.available && amount === btcToClearDebt(state.borrowedFromAave, market.price, state.credit)
                   ? ', clearing the debt.'
                   : '.'}{' '}
                 Sold vBTC leaves the vault.
@@ -319,13 +319,17 @@ function actionSpec(
       };
     case 'repay': {
       // Never offer more than clears the debt: the contract would sell only that much anyway.
-      const sellable = s.vaultBalance + s.suppliedToAave;
-      const needed = market ? btcToClearDebt(s.borrowedFromAave, market.price) : 0n;
+      // Sellable = idle + position (purchased BTC is sold first, then idle, then collateral).
+      const sellable = s.vaultBalance + s.btcPosition;
+      const needed = market ? btcToClearDebt(s.borrowedFromAave, market.price, s.credit) : 0n;
+      // Credit alone may clear the debt; the contract still needs a non-zero amount to run.
+      const offer = s.borrowedFromAave > 0n && needed === 0n ? 1n : needed;
       return {
         title: 'Repay debt by selling vBTC',
-        explain: 'Sells vBTC at the oracle price, idle balance first, then collateral from Aave. The sold vBTC leaves the vault.',
+        explain:
+          'Uses your stablecoin credit first, then sells at the oracle price: the BTC the debt bought, then idle vBTC, then collateral from Aave.',
         availableLabel: 'Needed to clear debt',
-        available: needed < sellable ? needed : sellable,
+        available: offer < sellable ? offer : sellable,
         cta: 'Repay debt',
         done: 'Debt repaid.',
         blocked:

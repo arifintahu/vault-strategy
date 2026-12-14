@@ -69,6 +69,9 @@ pnpm --filter @vault-strategy/web test
 - Contract addresses resolve in order: `VITE_*_ADDRESS` env vars, the committed deployment for `VITE_CHAIN_ID`,
   then the deterministic Anvil addresses on 31337.
 - Design tokens live in `src/index.css` (`@theme`). See [DESIGN.md](DESIGN.md).
+- To pick up web changes in the running stack, rebuild only the web container:
+  `docker compose up -d --build --no-deps web`. Without `--no-deps`, Compose re-runs the one-shot deployer, which
+  deploys a second set of contracts on the same chain and points the app at them (existing vaults seem to vanish).
 
 ## Conventions
 

@@ -9,7 +9,9 @@ export function VaultCard({ vault, price, onManage }: { vault: Vault; price: big
   const { state } = vault;
   const tier = tierInfo(state.risk);
   const url = explorerAddressUrl(vault.address);
-  const net = price ? netValueBtc(state.vaultBalance, state.btcPosition, state.borrowedFromAave, price) : undefined;
+  const net = price
+    ? netValueBtc(state.vaultBalance, state.btcPosition, state.borrowedFromAave, price, state.credit)
+    : undefined;
 
   return (
     <article className="panel flex flex-col p-5" aria-label={`Vault ${shortAddress(vault.address)}`}>
@@ -44,6 +46,7 @@ export function VaultCard({ vault, price, onManage }: { vault: Vault; price: big
         <Figure term="Health factor" value={formatHealth(state.healthFactor)} />
         <Figure term="Position" value={`${formatBtc(state.btcPosition)} vBTC`} />
         <Figure term="Avg. buy price" value={state.avgBtcPrice > 0n ? formatUsd(state.avgBtcPrice) : 'No buys yet'} />
+        {state.credit > 0n && <Figure term="Stablecoin credit" value={formatUsd(state.credit)} />}
       </dl>
 
       <button type="button" className="btn btn-primary mt-5 w-full" onClick={onManage}>

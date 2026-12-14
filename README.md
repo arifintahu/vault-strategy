@@ -178,7 +178,7 @@ More in [docs/PRODUCT.md](docs/PRODUCT.md) and [docs/ARCHITECTURE.md](docs/ARCHI
 ## Security
 
 Vault Strategy is **not audited by a third party**. An internal review on 2026-12-14 found 2 critical, 4 high
-and 4 medium issues; all are fixed, with regression tests in `packages/contracts/test/audit/`. Findings and fixes
+and 5 medium issues; all are fixed, with regression tests in `packages/contracts/test/audit/`. Findings and fixes
 are in [docs/audits/2026-12-14-security-review.md](docs/audits/2026-12-14-security-review.md). Report
 vulnerabilities as described in [SECURITY.md](SECURITY.md).
 

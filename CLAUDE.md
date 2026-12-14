@@ -34,7 +34,9 @@ Rules every contract change must keep:
 - A vault's `suppliedToAave` / `borrowedFromAave` equal `MockAave.supplied/borrowed(vault)` (fuzz-tested).
 - Collateral cannot leave Aave to the owner while the vault has debt (it can only be sold to repay).
 - Every vBTC a vault holds is its `vaultBalance`; BTC sold by repay or deleverage is burned, never stranded.
-- A vault at 1.0x target carries no debt. `repayDebt` never sells more than clears the debt.
+- A vault at 1.0x target carries no debt, and a vault without debt holds no purchased position (`btcPosition ==
+  suppliedToAave`, target 1.0x). Leftover purchased BTC becomes stablecoin credit, which repays debt first.
+- `repayDebt` never sells more than clears the debt, and sells in this order: purchased BTC, idle, collateral.
 - Simulated swaps go through MockAave's swap desk; never reintroduce an open mint (see `docs/audits/`).
 - Do not change economics or access control without a spec; fix deliberately, with a regression test in `test/audit/`.
 
