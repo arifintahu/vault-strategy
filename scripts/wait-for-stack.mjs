@@ -30,6 +30,6 @@ Vault Strategy local stack is running:
   Explorer  http://localhost:3001
   Anvil RPC http://localhost:8545 (chain id 31337)
 
-Wallet: import Anvil account #0 (0xf39F...2266) into your wallet and add the network above.
+Wallet: add the network above, then fund your own account: pnpm chain:fund <address>
 Market scenario: pnpm oracle <strong-bullish|bullish|neutral|bearish|strong-bearish>
 Stop with: pnpm local:down`);

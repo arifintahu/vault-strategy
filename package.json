@@ -19,7 +19,8 @@
     "local:down": "docker compose down -v",
     "contracts:deploy": "pnpm --filter @vault-strategy/contracts deploy:testnet",
     "oracle": "pnpm --filter @vault-strategy/contracts oracle",
-    "chain:skip": "node scripts/skip-time.mjs"
+    "chain:skip": "node scripts/skip-time.mjs",
+    "chain:fund": "node scripts/fund.mjs"
   },
   "devDependencies": {
     "turbo": "^2.11.14"
